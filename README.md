@@ -399,17 +399,60 @@ this: it needs one Message-ID search per message, which is
 prohibitively slow on a large mailbox. Sender-level organisation is
 the practical path.
 
+### Structured indicators
+
+Every imported message's structured indicators are extracted
+(stdlib-only, no new dependency) from its bodies, headers, and
+attachment bytes, and recorded in the report frontmatter
+(`Urls`, `Domains`, `IPs`, `AttachmentSha256`) and in the journal's
+per-attachment records:
+
+- **Urls**: unique `http`/`https` URLs — bare URLs in plain text,
+  `href`/`src` attributes in the HTML body, and header URLs
+  (`List-Unsubscribe` and friends). Trailing punctuation is
+  stripped, except a closer with a matching opener (balanced parens
+  in a path survive); `mailto:` and relative links are not web
+  indicators.
+- **Domains**: the lowercased hosts of those URLs (port stripped,
+  `www.` kept — the exact host is the evidence).
+- **IPs**: IPv4 literals and bracketed IPv6 from the Received chain,
+  the plain body, and the HTML body, validated with `ipaddress`
+  (so `999.1.1.1` is dropped, but a genuine-looking `1.2.3.4` that
+  is really a version number is kept when it validates — extraction
+  is recall-oriented, and the index lets you filter).
+- **AttachmentSha256**: one `name (sha256: <hex>)` per attachment,
+  over the decoded bytes the parser already holds.
+
+The index reads them into schema v5, and `index search` pivots on
+them:
+
+```bash
+gmail-toolkit index search --domain evil.example.org
+gmail-toolkit index search --ip 203.0.113.7
+gmail-toolkit index search --url https://example.com/reset?token=abc
+gmail-toolkit index search --hash e5c62df5dab5c87b6a015ef3d43597074d1eec433b15f51aec63b8582d0e4ab4
+gmail-toolkit index search budgets --domain evil.example.org
+```
+
+Each filter matches one exact value (a hash prefix also matches);
+with no search terms the filters pivot on their own, most recent
+first. `restore rebuild` preserves a report's indicator lists.
+Not covered yet: the live API archive path, URLs in a second or
+later HTML part, and unbracketed IPv6.
+
 ### Search index (SQLite)
 
 `gmail-toolkit index build` scans `exports/` into a SQLite database at
 `exports/index.db` (override with `--db`), with an FTS5 table over
 brand, sender, subject, and body. `index search <terms>` searches it
 (terms are ANDed; FTS operators in the query are dropped, not
-interpreted), with `--brand`, `--sender`, and `--limit` filters.
-`index stats` prints totals and breakdowns: by brand, type, and
-scope, top senders, tracking totals, and the date span. `index update`
-refreshes the database incrementally after archiving or importing more
-reports; with no database yet it is a full build.
+interpreted), with `--brand`, `--sender`, `--domain`, `--ip`, `--url`,
+`--hash`, and `--limit` filters. `index stats` prints totals and
+breakdowns: by brand, type, and scope, top senders, top domains and
+top IPs with unique counts for both, tracking totals, and the date
+span. `index update` refreshes the database incrementally after
+archiving or importing more reports; with no database yet it is a full
+build.
 
 The index is a derived cache, not a store. `exports/` remains the only
 source of truth: each message row records its report's mtime and size,
@@ -427,7 +470,9 @@ detected as a schema mismatch and fully rebuilt on the next update.
 The `labels` table still holds the inventory; per-message membership
 now lives on each message row, though search does not filter by label
 yet. Version 4 adds `eml_path`, `eml_sha256`, and `eml_bytes` for
-saved raw messages (see below). The viewer is not wired to the index yet; that is a later step,
+saved raw messages (see below). Version 5 adds `urls`, `domains`,
+`ips`, and `attachment_sha256` for structured indicators (see above).
+The viewer is not wired to the index yet; that is a later step,
 not part of this release.
 
 ### Local viewer (read-only)

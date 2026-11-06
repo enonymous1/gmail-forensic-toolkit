@@ -88,7 +88,9 @@ def update(
 @app.command()
 def search(
     query: str = typer.Argument(
-        ..., help="Search terms, ANDed (matched against brand, sender, subject, body)."
+        "",
+        help="Search terms, ANDed (matched against brand, sender, subject, body). "
+        "May be omitted when an indicator filter is given.",
     ),
     exports_dir: Path = typer.Option(
         Path("exports"), "--exports-dir", help="Root directory for exports."
@@ -98,6 +100,20 @@ def search(
     ),
     brand: str | None = typer.Option(None, "--brand", help="Only this brand."),
     sender: str | None = typer.Option(None, "--sender", help="Sender substring match."),
+    domain: str | None = typer.Option(
+        None, "--domain", help="Only messages linking to this domain."
+    ),
+    ip: str | None = typer.Option(
+        None, "--ip", help="Only messages carrying this IP address."
+    ),
+    url: str | None = typer.Option(
+        None, "--url", help="Only messages linking to this exact URL."
+    ),
+    sha: str | None = typer.Option(
+        None,
+        "--hash",
+        help="Only messages with an attachment of this SHA-256 (a prefix matches).",
+    ),
     limit: int = typer.Option(
         20,
         "--limit",
@@ -105,10 +121,25 @@ def search(
         help="Maximum results.",
     ),
 ) -> None:
-    """Full-text search over indexed reports, best matches first."""
+    """Full-text search over indexed reports, best matches first.
+
+    With no search terms, the indicator filters pivot on their own:
+    every message linking to a domain, carrying an IP, or holding an
+    attachment hash, most recent first.
+    """
     db_path = _resolve_db(exports_dir, db)
     try:
-        results = search_index(db_path, query, brand=brand, sender=sender, limit=limit)
+        results = search_index(
+            db_path,
+            query,
+            brand=brand,
+            sender=sender,
+            domain=domain,
+            ip=ip,
+            url=url,
+            sha=sha,
+            limit=limit,
+        )
     except (FileNotFoundError, sqlite3.OperationalError) as exc:
         _handle_db_error(exc)
         return
@@ -150,12 +181,18 @@ def stats(
         ("By type", data["by_type"]),
         ("By scope", data["by_scope"]),
         ("Top senders", data["top_senders"]),
+        ("Top domains", data["top_domains"]),
+        ("Top IPs", data["top_ips"]),
     ):
         typer.echo(f"{heading}:")
         if not rows:
             typer.echo("  (none)")
         for name, count in rows:
             typer.echo(f"  {name or '(blank)'}: {count}")
+    typer.echo(
+        f"Indicators: {data['unique_domains']} unique domain(s),"
+        f" {data['unique_ips']} unique IP(s)"
+    )
     typer.echo(
         f"Tracking: {data['tracking_pixels']} pixel(s),"
         f" {data['tracking_links']} link(s)"

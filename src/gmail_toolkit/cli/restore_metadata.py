@@ -39,6 +39,24 @@ def _preserved_raw_link(parent: Path, stem: str) -> dict[str, object]:
     return extras
 
 
+def _preserved_indicators(parent: Path, stem: str) -> dict[str, object]:
+    """Carry a report's indicator lists across a rebuild.
+
+    Regenerating from the JSON payload cannot recompute attachment
+    hashes (the payload holds no attachment bytes), so without this
+    the rebuilt report would drop the indicators even though the
+    evidence they describe is unchanged. Only list values are kept;
+    a hand-edited or pre-indicator report simply contributes nothing.
+    """
+    old = read_report_frontmatter(parent / f"{stem}.md")
+    extras: dict[str, object] = {}
+    for key in ("Urls", "Domains", "IPs", "AttachmentSha256"):
+        value = old.get(key)
+        if isinstance(value, list) and value:
+            extras[key] = [str(item) for item in value]
+    return extras
+
+
 @app.command()
 def rebuild(
     target_path: Path = typer.Argument(
@@ -80,7 +98,10 @@ def rebuild(
                 md_content = generate_forensic_markdown(
                     email_data,
                     brand,
-                    extra_frontmatter=_preserved_raw_link(parent, json_path.stem),
+                    extra_frontmatter={
+                        **_preserved_raw_link(parent, json_path.stem),
+                        **_preserved_indicators(parent, json_path.stem),
+                    },
                 )
                 md_path = parent / f"{json_path.stem}.md"
                 write_text_atomic(md_path, md_content)

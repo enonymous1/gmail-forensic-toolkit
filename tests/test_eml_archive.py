@@ -289,7 +289,7 @@ def test_index_schema_v4_eml_columns(tmp_path):
     version = connection.execute(
         "SELECT value FROM meta WHERE key = 'schema_version'"
     ).fetchone()[0]
-    assert version == "4"
+    assert version == "5"
     connection.close()
 
 
@@ -323,7 +323,7 @@ def test_update_rebuilds_v3_database(tmp_path):
     version = connection.execute(
         "SELECT value FROM meta WHERE key = 'schema_version'"
     ).fetchone()[0]
-    assert version == "4"
+    assert version == "5"
     columns = [row[1] for row in connection.execute("PRAGMA table_info(messages)")]
     assert "eml_path" in columns
     assert "eml_sha256" in columns

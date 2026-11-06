@@ -37,6 +37,12 @@ Import contract, mirroring the explorer's ingester:
   is unchanged, and resume assumes the exports dir is untouched
   since the interrupted run. Imports from a Takeout .zip never get a
   checkpoint and cannot be resumed (extract the .mbox first).
+- Each imported message's structured indicators (URLs, domains, IPs,
+  attachment SHA-256) are extracted stdlib-only from its bodies,
+  headers, and attachment bytes, and recorded in the report
+  frontmatter (``Urls``/``Domains``/``IPs``/``AttachmentSha256``)
+  and in the journal's per-attachment records, so they are pivotable
+  in the index without re-reading the ``.mbox``.
 - The path argument may be a single .mbox file, a directory, or a
   Takeout .zip: a directory is scanned recursively for .mbox files
   and for .zip files holding .mbox entries, and a .mbox inside a zip
@@ -91,6 +97,7 @@ import typer
 
 from ..branding import load_brands, resolve_brand, resolve_brand_from_map
 from ..dates import parse_date_header
+from ..indicators import extract_indicators, sha256_hex
 from ..mbox_parser import (
     AttachmentMeta,
     ParsedMboxMessage,
@@ -750,6 +757,7 @@ def import_mbox(
                             "size_bytes": a.size_bytes,
                             "path": None,
                             "extracted": False,
+                            "sha256": sha256_hex(a.data),
                         }
                         for a in parsed.attachments
                     ]
@@ -803,9 +811,11 @@ def import_mbox(
                             "size_bytes": attachment.size_bytes,
                             "path": str(target) if extract_attachments else None,
                             "extracted": bool(extracted),
+                            "sha256": sha256_hex(attachment.data),
                         }
                         for attachment, target in planned
                     ]
+                    indicators = extract_indicators(parsed)
                     extras: dict[str, object] = {
                         "SourceFile": source,
                         "Attachments": [
@@ -821,6 +831,10 @@ def import_mbox(
                             if extract_attachments
                             else []
                         ),
+                        "Urls": indicators.urls,
+                        "Domains": indicators.domains,
+                        "IPs": indicators.ips,
+                        "AttachmentSha256": indicators.attachment_sha256,
                     }
                     if save_eml and eml_path is not None and raw_sha is not None:
                         extras["RawFile"] = eml_path.name

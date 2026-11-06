@@ -13,7 +13,7 @@ this database at archive/import time — there is exactly one writer
 (the index commands) and one reader direction (files -> database) —
 so the two can never disagree the way two writers can.
 
-Schema (version 4):
+Schema (version 5):
 - ``messages``: one row per ``*.md`` report, keyed by report path.
   Frontmatter fields plus tracking counts from the report's INFO
   block, plus the manifest columns (``mtime``, ``size``). Version 2
@@ -23,7 +23,10 @@ Schema (version 4):
   ``attachment_paths``: where extracted attachments live, relative
   to their report. Version 4 adds ``eml_path``, ``eml_sha256``, and
   ``eml_bytes``: where the saved raw ``.eml`` lives, its hash from
-  frontmatter, and its size from disk. A database from an older schema is detected as a
+  frontmatter, and its size from disk. Version 5 adds ``urls``,
+  ``domains``, ``ips``, and ``attachment_sha256``: the structured
+  indicators the import extracts (JSON lists from frontmatter). A
+  database from an older schema is detected as a
   mismatch and fully rebuilt on update.
 - ``messages_fts``: FTS5 over brand, sender, subject, and body, with
   the report path as an UNINDEXED column to join back to ``messages``.
@@ -44,6 +47,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -51,7 +55,7 @@ import yaml
 
 from .paths import iter_report_paths
 
-SCHEMA_VERSION = "4"
+SCHEMA_VERSION = "5"
 
 _TRACKING_RE = re.compile(r"Pixels:\s*(\d+),\s*Links:\s*(\d+)")
 
@@ -104,6 +108,10 @@ def _create_schema(connection: sqlite3.Connection) -> None:
             references_header TEXT NOT NULL DEFAULT '',
             reply_to TEXT NOT NULL DEFAULT '',
             auth_results TEXT NOT NULL DEFAULT '',
+            urls TEXT NOT NULL DEFAULT '[]',
+            domains TEXT NOT NULL DEFAULT '[]',
+            ips TEXT NOT NULL DEFAULT '[]',
+            attachment_sha256 TEXT NOT NULL DEFAULT '[]',
             mtime REAL NOT NULL,
             size INTEGER NOT NULL
         );
@@ -249,6 +257,10 @@ def _parse_report_file(path: Path, root: Path) -> tuple[dict[str, Any], str]:
         "references_header": _text("References"),
         "reply_to": _text("ReplyTo"),
         "auth_results": _text("AuthenticationResults"),
+        "urls": json.dumps(_string_list("Urls")),
+        "domains": json.dumps(_string_list("Domains")),
+        "ips": json.dumps(_string_list("IPs")),
+        "attachment_sha256": json.dumps(_string_list("AttachmentSha256")),
         "mtime": stat.st_mtime,
         "size": stat.st_size,
     }
@@ -273,14 +285,16 @@ def _write_message(
             recipients_to, recipients_cc, labels, attachment_count,
             attachment_names, attachment_paths, eml_path, eml_sha256,
             eml_bytes, source_file, in_reply_to,
-            references_header, reply_to, auth_results, mtime, size
+            references_header, reply_to, auth_results,
+            urls, domains, ips, attachment_sha256, mtime, size
         ) VALUES (
             :report_path, :message_id, :brand, :sender, :subject, :date,
             :type, :scope, :timezone, :tracking_pixels, :tracking_links,
             :recipients_to, :recipients_cc, :labels, :attachment_count,
             :attachment_names, :attachment_paths, :eml_path, :eml_sha256,
             :eml_bytes, :source_file, :in_reply_to,
-            :references_header, :reply_to, :auth_results, :mtime, :size
+            :references_header, :reply_to, :auth_results,
+            :urls, :domains, :ips, :attachment_sha256, :mtime, :size
         )
         """,
         row,
@@ -513,40 +527,103 @@ def _require_db(db_path: Path) -> Path:
     return db_path
 
 
+def _like_escape(value: str) -> str:
+    """Escape ``%``, ``_``, and ``\\`` for a SQL LIKE pattern."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _json_value_condition(column: str, value: str) -> tuple[str, str]:
+    """Match one exact value inside a JSON list column.
+
+    The value is stored as a quoted JSON string, so the LIKE pattern
+    includes the quotes: ``"evil.com"`` matches, ``"not-evil.com"``
+    does not.
+    """
+    return (
+        f"m.{column} LIKE ? ESCAPE '\\'",
+        f'%"{_like_escape(value)}"%',
+    )
+
+
 def search_index(
     db_path: Path | str,
-    query: str,
+    query: str = "",
     *,
     brand: str | None = None,
     sender: str | None = None,
+    domain: str | None = None,
+    ip: str | None = None,
+    url: str | None = None,
+    sha: str | None = None,
     limit: int = 20,
 ) -> list[dict[str, Any]]:
-    """FTS5 search over brand/sender/subject/body, best matches first."""
+    """FTS5 search over brand/sender/subject/body, best matches first.
+
+    The indicator filters match one exact value in a message's
+    indicator lists and can be used on their own (no search terms) to
+    pivot: all messages linking to a domain, carrying an IP, holding
+    an exact URL, or holding an attachment hash. ``sha`` also matches
+    a hash prefix. Without search terms or any filter, no rows match.
+    """
     db = _require_db(Path(db_path))
-    fts = _fts_query(query)
-    if fts is None:
-        return []
-    sql = (
+    fts = _fts_query(query) if query else None
+    conditions: list[str] = []
+    params: list[Any] = []
+
+    def _add(condition: str, value: Any) -> None:
+        conditions.append(condition)
+        params.append(value)
+
+    if brand:
+        _add("m.brand = ?", brand)
+    if sender:
+        _add("m.sender LIKE ? ESCAPE '\\'", f"%{_like_escape(sender)}%")
+    if domain:
+        condition, value = _json_value_condition("domains", domain.lower())
+        _add(condition, value)
+    if ip:
+        condition, value = _json_value_condition("ips", ip)
+        _add(condition, value)
+    if url:
+        condition, value = _json_value_condition("urls", url)
+        _add(condition, value)
+    if sha:
+        # The hash sits inside a "name (sha256: <hex>)" string, so a
+        # substring match is the right one — and a hash prefix matches.
+        _add(
+            "m.attachment_sha256 LIKE ? ESCAPE '\\'",
+            f"%{_like_escape(sha.lower())}%",
+        )
+
+    columns = (
         "SELECT m.report_path, m.message_id, m.brand, m.sender, m.subject,"
         " m.date, m.type, m.scope,"
-        " snippet(messages_fts, 3, '«', '»', '…', 24) AS snippet"
-        " FROM messages_fts"
-        " JOIN messages m ON m.report_path = messages_fts.report_path"
-        " WHERE messages_fts MATCH ?"
     )
-    params: list[Any] = [fts]
-    if brand:
-        sql += " AND m.brand = ?"
-        params.append(brand)
-    if sender:
-        escaped = sender.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        sql += " AND m.sender LIKE ? ESCAPE '\\'"
-        params.append(f"%{escaped}%")
-    sql += " ORDER BY bm25(messages_fts) LIMIT ?"
-    params.append(limit)
     connection = _connect(db)
     try:
-        return [dict(row) for row in connection.execute(sql, params)]
+        if fts is not None:
+            sql = (
+                columns + " snippet(messages_fts, 3, '«', '»', '…', 24) AS snippet"
+                " FROM messages_fts"
+                " JOIN messages m ON m.report_path = messages_fts.report_path"
+                " WHERE messages_fts MATCH ?"
+            )
+            query_params: list[Any] = [fts, *params]
+            if conditions:
+                sql += " AND " + " AND ".join(conditions)
+            sql += " ORDER BY bm25(messages_fts) LIMIT ?"
+            query_params.append(limit)
+            return [dict(row) for row in connection.execute(sql, query_params)]
+        if not conditions:
+            return []
+        sql = (
+            columns
+            + " NULL AS snippet FROM messages m WHERE "
+            + " AND ".join(conditions)
+            + " ORDER BY CASE WHEN m.date = 'Unknown' THEN 1 ELSE 0 END,"
+            " m.date DESC LIMIT ?"
+        )
+        return [dict(row) for row in connection.execute(sql, [*params, limit])]
     finally:
         connection.close()
 
@@ -580,6 +657,25 @@ def index_stats(db_path: Path | str) -> dict[str, Any]:
                 " GROUP BY sender ORDER BY COUNT(*) DESC LIMIT 10"
             )
         ]
+
+        def _top_json(column: str) -> tuple[list[tuple[str, int]], int]:
+            """Top 10 values of a JSON-list column, plus how many distinct
+            values there are. Counted in Python: the values live inside
+            JSON text, so SQL GROUP BY cannot see them. Ties break
+            alphabetically, so the order does not depend on row order."""
+            counter: Counter[str] = Counter()
+            for (raw,) in connection.execute(f"SELECT {column} FROM messages"):
+                try:
+                    values = json.loads(raw)
+                except (ValueError, TypeError):
+                    continue
+                if isinstance(values, list):
+                    counter.update(str(value) for value in values)
+            ranked = sorted(counter.items(), key=lambda item: (-item[1], item[0]))
+            return ranked[:10], len(counter)
+
+        top_domains, unique_domains = _top_json("domains")
+        top_ips, unique_ips = _top_json("ips")
         span = connection.execute(
             "SELECT MIN(date), MAX(date) FROM messages WHERE date != 'Unknown'"
         ).fetchone()
@@ -593,6 +689,10 @@ def index_stats(db_path: Path | str) -> dict[str, Any]:
             "tracking_pixels": int(tracking[0]),
             "tracking_links": int(tracking[1]),
             "top_senders": top_senders,
+            "top_domains": top_domains,
+            "top_ips": top_ips,
+            "unique_domains": unique_domains,
+            "unique_ips": unique_ips,
             "date_span": (span[0], span[1]),
         }
     finally:

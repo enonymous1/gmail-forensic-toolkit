@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.14.0. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.15.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -77,7 +77,12 @@ gmail-toolkit mbox verify ~/Takeout
 
 What lands where: one forensic Markdown report per message under
 `exports/<Brand>/<Sender>/`, plus a `<stem>.eml` beside each report
-when `--save-eml` is on. Duplicates are skipped by Message-ID
+when `--save-eml` is on. Each report also carries the message's
+structured indicators in frontmatter (`Urls`, `Domains`, `IPs`,
+`AttachmentSha256`) — URLs from bodies and headers, domains, IPs
+from the Received chain, and a SHA-256 per attachment — and the
+journal records each attachment's hash. Duplicates are skipped by
+Message-ID
 (messages without one get a deterministic `mbox-<hash>` id, so
 re-runs dedupe them); a malformed message is counted and skipped,
 never fatal. `--save-eml` is opt-in because it duplicates the `.mbox`
@@ -109,10 +114,13 @@ The viewer opens at `http://127.0.0.1:5000` with home counts, a
 searchable report list, per-report HTML, and the label and calendar
 views. The index (`exports/index.db`) is a derived cache over the
 reports — brand, sender, subject, body, recipients, Takeout labels,
-threading and authentication headers, attachment info, and the `.eml`
-catalog — searchable with FTS5. Deleting it loses nothing; `index
-update` rebuilds it. `gmail-toolkit labels inventory` shows the live
-account's current labels, for comparison with what the Takeout
+threading and authentication headers, attachment info, the `.eml`
+catalog, and the structured indicators — searchable with FTS5, and
+pivotable by indicator: `index search --domain evil.example.org`,
+`--ip 203.0.113.7`, `--url <exact URL>`, or `--hash <SHA-256 or
+prefix>`, with no search terms needed. Deleting it loses nothing;
+`index update` rebuilds it. `gmail-toolkit labels inventory` shows the
+live account's current labels, for comparison with what the Takeout
 carried.
 
 ## 3. Define the structure

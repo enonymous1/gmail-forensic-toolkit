@@ -1,5 +1,35 @@
 # Changelog
 
+## 2.15.0 — 2026-11-06
+
+### Added
+
+- Structured indicators for every imported message (stdlib-only).
+  Each import extracts URLs (from plain-text bodies, `href`/`src`
+  attributes in the HTML body, and the raw headers), their domains
+  (lowercased hosts, port stripped), IP addresses (IPv4 literals and
+  bracketed IPv6 from the Received chain, bodies, and HTML,
+  validated with `ipaddress`), and a SHA-256 per attachment (over
+  the decoded bytes the parser already holds). They land in the
+  report frontmatter (`Urls`, `Domains`, `IPs`, `AttachmentSha256`)
+  and in the journal's per-attachment records, and the index reads
+  them into schema v5 (`urls`, `domains`, `ips`, `attachment_sha256`).
+  `index search` gains `--domain`, `--ip`, `--url`, and `--hash`
+  filters (exact value; a hash prefix also matches), usable on their
+  own to pivot — all messages linking to a domain, carrying an IP,
+  or holding an attachment hash, most recent first. `index stats`
+  adds top domains, top IPs, and unique counts for both. A database
+  from an older schema is fully rebuilt on the next update.
+  `restore rebuild` preserves a report's indicator lists across a
+  rebuild (it cannot recompute attachment hashes — the JSON payload
+  holds no attachment bytes). Not covered: the live API archive path
+  (no indicators there yet), URLs in a second or later HTML part
+  (the parser keeps only the first, the same limitation as the
+  report body), and unbracketed IPv6. Extraction is recall-oriented:
+  a genuine-looking `1.2.3.4` that is really a version number is kept
+  when it validates as an address; the index lets the investigator
+  filter.
+
 ## 2.14.0 — 2026-11-06
 
 ### Added

@@ -246,8 +246,13 @@ write nothing, not even the exports directory:
   reports message count, date span (UTC), top senders, how many
   messages lack a Message-ID or a parseable date, the error rate, and
   how many messages would be new versus duplicates against the
-  existing exports. It is parse-only, so it is faster per message than
-  an import. `--limit N` previews just the first N messages.
+  existing exports. The scan is shallow by default (headers and MIME
+  structure only), so it runs about twice as fast as a full parse on
+  a large file; raw sizes are estimated from the `.mbox` file size
+  (labelled in the output) and messages without a Message-ID are
+  reported as unchecked rather than new/duplicate. `preview --full`
+  parses every message for exact sizes and fallback ids. `--limit N`
+  previews just the first N messages.
 - `gmail-toolkit mbox import <file.mbox> --dry-run` runs the full
   import logic with writes disabled, reporting per-sender counts of
   what would be imported, skipped as duplicates, or skipped as

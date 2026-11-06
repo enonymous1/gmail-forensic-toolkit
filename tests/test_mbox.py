@@ -213,8 +213,11 @@ def test_preview_reports_counts(tmp_path: Path, mbox_file: Path) -> None:
     assert data["without_message_id"] == 1
     assert data["with_date"] == 4
     assert data["without_date"] == 1
-    assert data["new"] == 4
+    assert data["new"] == 3
     assert data["duplicates"] == 1
+    # The one message without a Message-ID is not dedupe-checked by
+    # the shallow scan (its fallback id needs body text).
+    assert data["unchecked"] == 1
     assert data["with_attachments"] == 1
     assert data["sender_count"] == 2
     assert data["date_min"] == datetime(2026, 7, 21, 14, 0, tzinfo=timezone.utc)
@@ -232,7 +235,11 @@ def test_preview_after_import_shows_all_duplicates(
     mbox_module.import_mbox(mbox_file, exports, limit=None)
     data = mbox_module.preview_mbox(mbox_file, exports)
     assert data["new"] == 0
-    assert data["duplicates"] == 5
+    assert data["duplicates"] == 4
+    # The message without a Message-ID was imported under a fallback
+    # id, but the shallow scan cannot reproduce that id, so it is
+    # reported unchecked rather than as a duplicate.
+    assert data["unchecked"] == 1
 
 
 def test_preview_limit(tmp_path: Path, mbox_file: Path) -> None:
@@ -260,7 +267,8 @@ def test_preview_and_dry_run_cli(
         )
         assert preview.exit_code == 0, preview.output
         assert "Messages: 5" in preview.output
-        assert "4 new" in preview.output
+        assert "3 new" in preview.output
+        assert "1 without Message-ID not checked" in preview.output
         dry = runner.invoke(
             app,
             [

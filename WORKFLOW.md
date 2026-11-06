@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.12.0. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.13.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -57,6 +57,10 @@ clean.
 # The path may be the .mbox file, the Takeout folder, or the .zip —
 # a folder is scanned recursively for .mbox files and for .zips
 # holding them, and with several matches you choose at a prompt.
+# Preview is a shallow scan by default (headers and MIME structure
+# only, about twice as fast as a full parse); raw sizes are estimated
+# from the file size and messages without a Message-ID are reported
+# unchecked. Add --full for exact sizes and fallback ids.
 gmail-toolkit mbox preview ~/Takeout
 
 # Import it, keeping each message's raw bytes beside its report,

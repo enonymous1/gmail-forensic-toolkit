@@ -24,7 +24,11 @@ Import contract, mirroring the explorer's ingester:
 - ``preview`` scans a file without writing anything (counts, date
   span, top senders, new-vs-duplicate breakdown), and ``import
   --dry-run`` runs the import logic with writes disabled, so a large
-  Takeout can be scoped before committing to it.
+  Takeout can be scoped before committing to it. The preview scan is
+  shallow by default (headers and MIME structure only, raw sizes
+  estimated from the file, messages without a Message-ID not checked
+  against the exports); ``--full`` parses every message for exact
+  sizes and fallback ids.
 - The path argument may be a single .mbox file, a directory, or a
   Takeout .zip: a directory is scanned recursively for .mbox files
   and for .zip files holding .mbox entries, and a .mbox inside a zip
@@ -71,13 +75,24 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from email.message import Message
 from pathlib import Path
 from typing import NoReturn, cast
 
+import dateutil.parser
 import typer
 
-from ..branding import resolve_brand
-from ..mbox_parser import AttachmentMeta, ParsedMboxMessage, iter_mbox, parse_message
+from ..branding import load_brands, resolve_brand, resolve_brand_from_map
+from ..mbox_parser import (
+    AttachmentMeta,
+    ParsedMboxMessage,
+    _first_address,
+    _format_addresses,
+    decode_header_value,
+    decode_payload,
+    iter_mbox,
+    parse_message,
+)
 from ..paths import (
     ensure_directory,
     get_base_filename,
@@ -746,22 +761,121 @@ def import_mbox(
     return counts
 
 
+@dataclass
+class _MessageSummary:
+    """The per-message facts preview needs, from either scan mode.
+
+    ``checkable`` is False only for a shallow-scanned message without a
+    Message-ID: its fallback id needs body text, which the shallow scan
+    never reads, so it cannot be checked against the exports.
+    """
+
+    message_id: str | None
+    has_message_id: bool
+    sender: str
+    sender_address: str
+    date: datetime | None
+    labels: list[str]
+    attachment_files: int
+    attachment_bytes: int
+    eml_bytes: int
+    checkable: bool
+
+
+def _shallow_attachment_size(part: Message) -> int:
+    """Decoded size of an attachment part without decoding it.
+
+    Base64 (what Gmail uses for attachments) is sized arithmetically:
+    4 encoded chars carry 3 bytes, minus padding. Any other transfer
+    encoding is rare enough to decode just that part.
+    """
+    cte = (part.get("Content-Transfer-Encoding", "") or "").lower().strip()
+    if cte == "base64":
+        payload = part.get_payload()
+        if not isinstance(payload, str):
+            return 0
+        cleaned = "".join(payload.split())
+        return len(cleaned) * 3 // 4 - cleaned.count("=")
+    return len(decode_payload(part))
+
+
+def _summarize_shallow(msg: Message) -> _MessageSummary:
+    """Header-only summary: no body decode, no attachment decode, no
+    re-serialisation. Everything preview reports except the raw-size
+    total and fallback-id dedupe is derivable from headers plus the
+    MIME structure."""
+    message_id = decode_header_value(msg.get("Message-ID", "")).strip() or None
+    sender = _format_addresses(msg.get("From"))
+    date_header = msg.get("Date", "") or ""
+    try:
+        date = dateutil.parser.parse(date_header) if date_header else None
+    except (ValueError, OverflowError, TypeError):
+        date = None
+    labels_raw = decode_header_value(msg.get("X-Gmail-Labels", ""))
+    labels = [p.strip() for p in labels_raw.split(",") if p.strip()]
+    attach_files = 0
+    attach_bytes = 0
+    leaves = list(msg.walk()) if msg.is_multipart() else [msg]
+    for part in leaves:
+        if part.is_multipart():
+            continue
+        disposition = (part.get_content_disposition() or "").lower()
+        if disposition == "attachment" or part.get_filename():
+            attach_files += 1
+            attach_bytes += _shallow_attachment_size(part)
+    return _MessageSummary(
+        message_id=message_id,
+        has_message_id=message_id is not None,
+        sender=sender,
+        sender_address=_first_address(msg.get("From")),
+        date=date,
+        labels=labels,
+        attachment_files=attach_files,
+        attachment_bytes=attach_bytes,
+        eml_bytes=0,
+        checkable=message_id is not None,
+    )
+
+
+def _summarize_full(msg: Message) -> _MessageSummary:
+    """Exact summary: full parse plus re-serialisation for the raw size."""
+    parsed = parse_message(msg)
+    raw_len = len(msg.as_bytes())
+    message_id = parsed.message_id or _fallback_id(parsed)
+    return _MessageSummary(
+        message_id=message_id,
+        has_message_id=parsed.message_id is not None,
+        sender=parsed.sender,
+        sender_address=parsed.sender_address,
+        date=parsed.date,
+        labels=list(parsed.headers.get("labelids", []) or []),
+        attachment_files=len(parsed.attachments),
+        attachment_bytes=sum(a.size_bytes for a in parsed.attachments),
+        eml_bytes=raw_len,
+        checkable=True,
+    )
+
+
 def preview_mbox(
     mbox_path: Path,
     exports_dir: Path = Path("exports"),
     brands_path: Path | None = None,
     limit: int | None = None,
     progress: Callable[[int], None] | None = None,
+    full: bool = False,
 ) -> dict[str, object]:
     """Read-only scan of *mbox_path*; nothing is written.
 
-    Parse-only (no Markdown is generated), so this is the fast way to
-    scope a large Takeout: message count, date span, top senders,
-    shares without a Message-ID or a parseable date, the error rate,
-    and how many messages would be new versus duplicates against the
-    existing exports.
+    Shallow by default: only headers and the MIME structure are read,
+    so a large Takeout is scoped in seconds instead of minutes. The
+    raw-size total is then estimated from the .mbox file size, and
+    messages without a Message-ID are not checked against the exports
+    (their fallback ids need body text). Pass ``full=True`` for the
+    exact scan: every message fully parsed, exact raw sizes, fallback
+    ids for all.
     """
     _warn_missing_brands(brands_path)
+    brands = load_brands(brands_path)
     sender_counts: Counter[str] = Counter()
     brand_counts: Counter[str] = Counter()
     label_counts: Counter[str] = Counter()
@@ -776,6 +890,7 @@ def preview_mbox(
         "without_date": 0,
         "new": 0,
         "duplicates": 0,
+        "unchecked": 0,
         "with_attachments": 0,
         "attachment_files": 0,
         "attachment_bytes": 0,
@@ -792,24 +907,22 @@ def preview_mbox(
             if progress is not None and counts["total"] % _PROGRESS_EVERY == 0:
                 progress(counts["total"])
             try:
-                parsed = parse_message(msg)
-                raw_len = len(msg.as_bytes())
+                summary = _summarize_full(msg) if full else _summarize_shallow(msg)
             except Exception as exc:  # noqa: BLE001 - resilience is the contract
                 counts["errors"] += 1
                 typer.echo(f"Warning: skipping message {index}: {exc}; continuing.")
                 continue
-            message_id = parsed.message_id or _fallback_id(parsed)
-            counts["eml_files"] += 1
-            counts["eml_bytes"] += raw_len
-            if parsed.message_id:
+            if summary.has_message_id:
                 counts["with_message_id"] += 1
             else:
                 counts["without_message_id"] += 1
-            if parsed.date is not None:
+            counts["eml_files"] += 1
+            counts["eml_bytes"] += summary.eml_bytes
+            if summary.date is not None:
                 counts["with_date"] += 1
                 # Headers mix offsets (and sometimes omit one); compare
                 # in UTC so a naive and an aware date never collide.
-                utc_date = parsed.date
+                utc_date = summary.date
                 if utc_date.tzinfo is None:
                     utc_date = utc_date.replace(tzinfo=timezone.utc)
                 else:
@@ -820,26 +933,37 @@ def preview_mbox(
                     date_max = utc_date
             else:
                 counts["without_date"] += 1
-            sender_counts[parsed.sender or "Unknown Sender"] += 1
-            brand = resolve_brand(parsed.sender, brands_path)
+            sender_counts[summary.sender or "Unknown Sender"] += 1
+            brand = resolve_brand_from_map(summary.sender, brands)
             brand_counts[brand] += 1
-            for label in parsed.headers.get("labelids", []) or []:
+            for label in summary.labels:
                 label_counts[str(label)] += 1
-            if parsed.attachments:
+            if summary.attachment_files:
                 counts["with_attachments"] += 1
-                counts["attachment_files"] += len(parsed.attachments)
-                counts["attachment_bytes"] += sum(
-                    a.size_bytes for a in parsed.attachments
-                )
+                counts["attachment_files"] += summary.attachment_files
+                counts["attachment_bytes"] += summary.attachment_bytes
             sender_dir = sender_directory_path(
-                exports_dir, brand, parsed.sender_address or parsed.sender
+                exports_dir, brand, summary.sender_address or summary.sender
             )
-            if tracker.is_duplicate(message_id, sender_dir):
-                counts["duplicates"] += 1
+            message_id = summary.message_id
+            if summary.checkable and message_id is not None:
+                if tracker.is_duplicate(message_id, sender_dir):
+                    counts["duplicates"] += 1
+                else:
+                    counts["new"] += 1
             else:
-                counts["new"] += 1
+                counts["unchecked"] += 1
     finally:
         messages.close()
+    eml_bytes_estimated = False
+    if not full:
+        # The shallow scan never re-serialises messages, so the raw
+        # total is estimated from the file itself: it runs a fraction
+        # of a percent high (the "From " separators are not message
+        # bytes) and, with --limit, covers the whole file rather than
+        # just the scanned messages.
+        counts["eml_bytes"] = mbox_path.stat().st_size
+        eml_bytes_estimated = True
     return {
         **counts,
         "date_min": date_min,
@@ -848,6 +972,8 @@ def preview_mbox(
         "top_senders": sender_counts.most_common(10),
         "by_brand": brand_counts.most_common(),
         "by_label": label_counts.most_common(),
+        "eml_bytes_estimated": eml_bytes_estimated,
+        "shallow": not full,
     }
 
 
@@ -1099,13 +1225,23 @@ def preview(
     exports_dir: Path = typer.Option(
         Path("exports"), "--exports-dir", help="Root directory for exports."
     ),
+    full: bool = typer.Option(
+        False,
+        "--full",
+        help="Parse every message fully: exact raw sizes and fallback ids "
+        "for messages without one. Slower on large Takeouts.",
+    ),
 ) -> None:
     """Scan a Takeout .mbox file without writing anything.
 
     Reports how many messages the file holds, what date span they
     cover, who the top senders are, and how many would be new versus
     duplicates against the existing exports, so a large Takeout can
-    be scoped before running a real import. The path may also be a
+    be scoped before running a real import. The scan is shallow by
+    default (headers and MIME structure only), so it runs in seconds
+    on a large file; raw sizes are estimated from the file size and
+    messages without a Message-ID are not checked against the exports.
+    Pass ``--full`` for the exact scan. The path may also be a
     directory or a Takeout .zip (see ``import``).
     """
     with _resolve_mbox_path(mbox_path) as resolved:
@@ -1120,6 +1256,7 @@ def preview(
             brands_path,
             limit,
             progress=_report_scan_progress,
+            full=full,
         )
         source = resolved.source
     date_min = data["date_min"]
@@ -1131,21 +1268,35 @@ def preview(
     typer.echo(f"Preview: {source}")
     typer.echo(f"Messages: {data['total']} ({data['errors']} error(s) skipped)")
     typer.echo(f"Date span: {date_span} ({data['without_date']} without a date)")
-    typer.echo(
-        f"Message-ID: {data['with_message_id']} with, "
-        f"{data['without_message_id']} without (fallback ids)"
-    )
+    if data["shallow"]:
+        typer.echo(
+            f"Message-ID: {data['with_message_id']} with, "
+            f"{data['without_message_id']} without (not dedupe-checked)"
+        )
+    else:
+        typer.echo(
+            f"Message-ID: {data['with_message_id']} with, "
+            f"{data['without_message_id']} without (fallback ids)"
+        )
     typer.echo(
         f"Against {exports_dir}: {data['new']} new, "
         f"{data['duplicates']} duplicate(s) would be skipped"
     )
+    if data["unchecked"]:
+        typer.echo(
+            f"  {data['unchecked']} without Message-ID not checked "
+            "against exports (shallow scan)"
+        )
     typer.echo(
         f"Messages with attachments: {data['with_attachments']} "
         f"({data['attachment_files']} files, {data['attachment_bytes']} bytes)"
     )
-    typer.echo(
+    eml_line = (
         f"Raw messages (.eml): {data['eml_files']} files, {data['eml_bytes']} bytes"
     )
+    if data["eml_bytes_estimated"]:
+        eml_line += " (estimated from the .mbox file size)"
+    typer.echo(eml_line)
     typer.echo(f"Unique senders: {data['sender_count']}")
     typer.echo("By brand:")
     for brand, count in cast(list[tuple[str, int]], data["by_brand"]):

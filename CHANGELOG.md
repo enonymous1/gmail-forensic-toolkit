@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.13.0 — 2026-11-06
+
+### Changed
+
+- `mbox preview` is now a shallow scan by default: it reads headers
+  and the MIME structure only, skipping the body decode, HTML
+  sanitising, attachment decoding, and per-message re-serialisation.
+  Measured on realistic mail (HTML bodies + 20 KB attachments),
+  preview runs about twice as fast (2.5 s vs 5.4 s in-process on a
+  56 MB / 2,000-message file); the remaining cost is the stdlib
+  parser building each message object, which no header-only trick
+  avoids. Everything preview reports is unchanged except the two
+  documented estimates: raw sizes are estimated from the `.mbox`
+  file size (measured 0.18% high — the `From ` separators are not
+  message bytes — and, with `--limit`, the estimate covers the whole
+  file), and messages without a Message-ID are not checked against
+  the exports (their fallback ids need body text) — they are
+  reported as `unchecked` instead of new/duplicate. Attachment
+  sizes are still exact (base64 is sized arithmetically, 4 chars =
+  3 bytes minus padding). `preview --full` restores the exact scan:
+  every message fully parsed, exact raw sizes, fallback ids for all.
+
 ## 2.12.0 — 2026-11-06
 
 ### Added

@@ -225,7 +225,11 @@ from the download folder; with several matches you choose one at a
 prompt when stdin is a terminal, and the command fails listing the
 matches otherwise. A `.mbox` inside a zip is extracted to a
 temporary directory for the run, and imported reports record the
-source as the path given, or `zip!entry` for an entry. Duplicates are
+source as the path given, or `zip!entry` for an entry. Long runs
+report progress to stderr (the resolved source and size first, zip
+extraction with its size and progress every 256 MB, and the scan
+every 1,000 messages), so a large Takeout never looks frozen; the
+final summary stays on stdout. Duplicates are
 skipped by Message-ID header, including messages
 already imported by an earlier run, and messages without a Message-ID
 get a deterministic `mbox-<hash>` id so re-runs dedupe them too. A

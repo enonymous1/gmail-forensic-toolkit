@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.12.0 — 2026-11-06
+
+### Added
+
+- Progress reporting for the mbox commands, so a large Takeout no
+  longer looks frozen: the resolved source and size print first
+  (`Scanning`/`Importing`/`Verifying ...`), zip extraction reports
+  the entry and its size (and progress every 256 MB), and the scan
+  reports every 1,000 messages. All progress goes to stderr, so the
+  final summary on stdout stays clean; `import --quiet` suppresses
+  the scan progress along with the per-message lines. New
+  `progress` callback parameter on `import_mbox`/`preview_mbox`/
+  `verify_mbox` (default off).
+
+### Fixed
+
+- Zip extraction read the whole `.mbox` entry into memory
+  (`zf.read()`). It now streams in 1 MB chunks, so a multi-gigabyte
+  Takeout no longer spikes RAM while extracting.
+
 ## 2.11.0 — 2026-11-06
 
 ### Added

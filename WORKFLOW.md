@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.11.0. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.12.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -46,7 +46,11 @@ same gates on Ubuntu, Windows, and macOS.
 
 Get the Takeout first: Google Takeout, Mail, `.mbox` format. Then
 scope the file, import it, and prove the import completed. The import
-is fully offline — no Gmail API call, no OAuth.
+is fully offline — no Gmail API call, no OAuth. Long runs are not
+silent: the resolved source and size print first, zip extraction
+reports its size (and progress every 256 MB), and the scan reports
+every 1,000 messages, all to stderr so the summary on stdout stays
+clean.
 
 ```bash
 # Scope it: counts, date span, top senders, new vs duplicates, raw size.

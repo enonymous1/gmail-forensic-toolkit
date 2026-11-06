@@ -33,6 +33,12 @@ Import contract, mirroring the explorer's ingester:
   terminal the command fails listing the matches. Imported reports
   record the source as the path given, or ``zip!entry`` for an entry
   (never the temporary path).
+- Long runs report progress to stderr, so stdout stays clean: the
+  resolved source and size print first, zip extraction reports its
+  size and progress every 256 MB (extraction streams in 1 MB chunks,
+  never loading the whole .mbox into memory), and the scan reports
+  every 1,000 messages. ``import --quiet`` suppresses the scan
+  progress along with the per-message lines.
 - ``import --log`` appends one JSON record per message outcome (plus
   a summary record) to a journal file, so errors and skips survive
   the terminal. ``verify`` re-streams a file and reconciles it
@@ -62,7 +68,7 @@ import sys
 import tempfile
 import zipfile
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -320,6 +326,29 @@ def _fail(message: str) -> NoReturn:
     raise typer.Exit(code=1)
 
 
+_PROGRESS_EVERY = 1000
+_EXTRACT_CHUNK = 1024 * 1024
+_EXTRACT_PROGRESS_EVERY = 256 * 1024 * 1024
+
+
+def _format_size(size: int) -> str:
+    """Human-readable byte count ("505 bytes", "1.5 KB", "2.0 GB")."""
+    value = float(size)
+    unit = "bytes"
+    for next_unit in ("KB", "MB", "GB", "TB"):
+        if value < 1024:
+            break
+        value /= 1024
+        unit = next_unit
+    if unit == "bytes":
+        return f"{value:.0f} bytes"
+    return f"{value:.1f} {unit}"
+
+
+def _report_scan_progress(scanned: int) -> None:
+    typer.echo(f"  ... {scanned:,} messages scanned", err=True)
+
+
 def _zip_mbox_candidates(zip_path: Path) -> list[_MboxCandidate]:
     """The .mbox entries inside *zip_path*, as candidates."""
     with zipfile.ZipFile(zip_path) as zf:
@@ -427,11 +456,28 @@ def _resolve_mbox_path(path: Path) -> Iterator[_ResolvedMbox]:
         yield _ResolvedMbox(path=candidate.path, source=candidate.display)
         return
     assert candidate.zip_path is not None and candidate.entry is not None
-    with tempfile.TemporaryDirectory(prefix="gmail-toolkit-mbox-") as tmp:
-        dest = Path(tmp) / Path(candidate.entry).name
-        with zipfile.ZipFile(candidate.zip_path) as zf:
-            dest.write_bytes(zf.read(candidate.entry))
-        yield _ResolvedMbox(path=dest, source=candidate.display)
+    with zipfile.ZipFile(candidate.zip_path) as zf:
+        info = zf.getinfo(candidate.entry)
+        typer.echo(
+            f"Extracting {candidate.entry} from {candidate.zip_path} "
+            f"({_format_size(info.file_size)})...",
+            err=True,
+        )
+        with tempfile.TemporaryDirectory(prefix="gmail-toolkit-mbox-") as tmp:
+            dest = Path(tmp) / Path(candidate.entry).name
+            copied = 0
+            next_report = _EXTRACT_PROGRESS_EVERY
+            with zf.open(candidate.entry) as src, dest.open("wb") as dst:
+                while True:
+                    chunk = src.read(_EXTRACT_CHUNK)
+                    if not chunk:
+                        break
+                    dst.write(chunk)
+                    copied += len(chunk)
+                    if copied >= next_report:
+                        typer.echo(f"  ... {_format_size(copied)} extracted", err=True)
+                        next_report += _EXTRACT_PROGRESS_EVERY
+            yield _ResolvedMbox(path=dest, source=candidate.display)
 
 
 def import_mbox(
@@ -445,6 +491,7 @@ def import_mbox(
     extract_attachments: bool = False,
     save_eml: bool = False,
     source_label: str | None = None,
+    progress: Callable[[int], None] | None = None,
 ) -> dict[str, int]:
     """Import *mbox_path*; return counts of total/imported/duplicates/errors.
 
@@ -489,6 +536,8 @@ def import_mbox(
             if limit is not None and counts["total"] >= limit:
                 break
             counts["total"] += 1
+            if progress is not None and counts["total"] % _PROGRESS_EVERY == 0:
+                progress(counts["total"])
             record_id: str | None = None
             written: list[Path] = []
             attach_dir: Path | None = None
@@ -702,6 +751,7 @@ def preview_mbox(
     exports_dir: Path = Path("exports"),
     brands_path: Path | None = None,
     limit: int | None = None,
+    progress: Callable[[int], None] | None = None,
 ) -> dict[str, object]:
     """Read-only scan of *mbox_path*; nothing is written.
 
@@ -739,6 +789,8 @@ def preview_mbox(
             if limit is not None and counts["total"] >= limit:
                 break
             counts["total"] += 1
+            if progress is not None and counts["total"] % _PROGRESS_EVERY == 0:
+                progress(counts["total"])
             try:
                 parsed = parse_message(msg)
                 raw_len = len(msg.as_bytes())
@@ -804,6 +856,7 @@ def verify_mbox(
     exports_dir: Path = Path("exports"),
     brands_path: Path | None = None,
     limit: int | None = None,
+    progress: Callable[[int], None] | None = None,
 ) -> dict[str, object]:
     """Reconcile *mbox_path* against the reports in *exports_dir*.
 
@@ -844,6 +897,8 @@ def verify_mbox(
             if limit is not None and counts["total"] >= limit:
                 break
             counts["total"] += 1
+            if progress is not None and counts["total"] % _PROGRESS_EVERY == 0:
+                progress(counts["total"])
             try:
                 parsed = parse_message(msg)
             except Exception as exc:  # noqa: BLE001 - resilience is the contract
@@ -988,6 +1043,11 @@ def import_command(
     command fails listing the matches otherwise.
     """
     with _resolve_mbox_path(mbox_path) as resolved:
+        typer.echo(
+            f"Importing {resolved.source} "
+            f"({_format_size(resolved.path.stat().st_size)})...",
+            err=True,
+        )
         counts = import_mbox(
             resolved.path,
             exports_dir,
@@ -999,6 +1059,7 @@ def import_command(
             extract_attachments,
             save_eml,
             source_label=resolved.source,
+            progress=None if quiet else _report_scan_progress,
         )
     verb = "would be imported" if dry_run else "imported"
     summary = (
@@ -1048,7 +1109,18 @@ def preview(
     directory or a Takeout .zip (see ``import``).
     """
     with _resolve_mbox_path(mbox_path) as resolved:
-        data = preview_mbox(resolved.path, exports_dir, brands_path, limit)
+        typer.echo(
+            f"Scanning {resolved.source} "
+            f"({_format_size(resolved.path.stat().st_size)})...",
+            err=True,
+        )
+        data = preview_mbox(
+            resolved.path,
+            exports_dir,
+            brands_path,
+            limit,
+            progress=_report_scan_progress,
+        )
         source = resolved.source
     date_min = data["date_min"]
     date_max = data["date_max"]
@@ -1117,7 +1189,18 @@ def verify(
     The path may also be a directory or a Takeout .zip (see ``import``).
     """
     with _resolve_mbox_path(mbox_path) as resolved:
-        data = verify_mbox(resolved.path, exports_dir, brands_path, limit)
+        typer.echo(
+            f"Verifying {resolved.source} "
+            f"({_format_size(resolved.path.stat().st_size)})...",
+            err=True,
+        )
+        data = verify_mbox(
+            resolved.path,
+            exports_dir,
+            brands_path,
+            limit,
+            progress=_report_scan_progress,
+        )
         source = resolved.source
     typer.echo(f"Verify: {source}")
     typer.echo(f"Messages: {data['total']} ({data['errors']} error(s) unparseable)")

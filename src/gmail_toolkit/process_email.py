@@ -19,12 +19,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, TypedDict
 
-import dateutil.parser
 import yaml
 from bs4 import BeautifulSoup
 from markdownify import markdownify
 
 from . import __version__
+from .dates import parse_date_header
 from .forensics.classifier import classify_message
 from .forensics.headers import get_sender_timezone
 from .forensics.scanners import detect_tracking
@@ -98,10 +98,7 @@ def parse_gmail_payload(message_json: Mapping[str, Any]) -> EmailData:
     sender = str(headers.get("from", "Unknown Sender"))
     date_str = str(headers.get("date", ""))
 
-    try:
-        date_dt = dateutil.parser.parse(date_str) if date_str else None
-    except (ValueError, OverflowError, TypeError):
-        date_dt = None
+    date_dt = parse_date_header(date_str)
     # No fallback to "now": a missing or unparseable Date stays unknown
     # (see EmailData). Callers that need a filename use a "nodate" stem.
 

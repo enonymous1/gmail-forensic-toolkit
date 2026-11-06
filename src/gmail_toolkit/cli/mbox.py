@@ -79,10 +79,10 @@ from email.message import Message
 from pathlib import Path
 from typing import NoReturn, cast
 
-import dateutil.parser
 import typer
 
 from ..branding import load_brands, resolve_brand, resolve_brand_from_map
+from ..dates import parse_date_header
 from ..mbox_parser import (
     AttachmentMeta,
     ParsedMboxMessage,
@@ -807,10 +807,7 @@ def _summarize_shallow(msg: Message) -> _MessageSummary:
     message_id = decode_header_value(msg.get("Message-ID", "")).strip() or None
     sender = _format_addresses(msg.get("From"))
     date_header = msg.get("Date", "") or ""
-    try:
-        date = dateutil.parser.parse(date_header) if date_header else None
-    except (ValueError, OverflowError, TypeError):
-        date = None
+    date = parse_date_header(date_header)
     labels_raw = decode_header_value(msg.get("X-Gmail-Labels", ""))
     labels = [p.strip() for p in labels_raw.split(",") if p.strip()]
     attach_files = 0

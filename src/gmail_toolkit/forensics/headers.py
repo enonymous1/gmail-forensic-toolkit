@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 
-import dateutil.parser
+from ..dates import parse_date_header
 
 _TZ_OFFSET = re.compile(r"([+-]\d{4})")
 
@@ -34,10 +34,7 @@ def get_sender_timezone(header_dict: dict) -> str:
 
     date_header = headers.get("date")
     if isinstance(date_header, str) and date_header.strip():
-        try:
-            parsed = dateutil.parser.parse(date_header)
-        except (ValueError, OverflowError, TypeError):
-            parsed = None
+        parsed = parse_date_header(date_header)
         if parsed is not None and parsed.tzinfo is not None:
             return _offset_string(parsed)
 

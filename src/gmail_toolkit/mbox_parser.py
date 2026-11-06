@@ -32,8 +32,9 @@ from email.utils import getaddresses
 from pathlib import Path
 from typing import Any
 
-import dateutil.parser
 from bs4 import BeautifulSoup
+
+from .dates import parse_date_header
 
 # Charsets to try, in order, when the declared charset fails or is absent.
 _FALLBACK_CHARSETS = ("utf-8", "windows-1252", "iso-8859-1")
@@ -191,10 +192,7 @@ def parse_message(msg: Message) -> ParsedMboxMessage:
     labels_raw = decode_header_value(msg.get("X-Gmail-Labels", ""))
     labels = [p.strip() for p in labels_raw.split(",") if p.strip()]
     date_header = msg.get("Date", "") or ""
-    try:
-        date = dateutil.parser.parse(date_header) if date_header else None
-    except (ValueError, OverflowError, TypeError):
-        date = None
+    date = parse_date_header(date_header)
     # No fallback to "now": a missing or unparseable Date stays unknown
     # (see EmailData). Callers that need a filename use a "nodate" stem.
 

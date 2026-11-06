@@ -1,0 +1,49 @@
+"""RFC 2822 date parsing with the named timezones dateutil forgets.
+
+``dateutil.parser.parse`` does not understand the named zones RFC 2822
+allows (UT, GMT, EST/EDT, CST/CDT, MST/MDT, PST/PDT): it warns
+``UnknownTimezoneWarning`` and returns a naive datetime, which callers
+then treat as UTC — a few hours wrong for every message carrying one.
+A future dateutil version will raise instead of warning. Teach it the
+standard names with ``tzinfos``, using the conventional offsets (the
+same table ``email.utils`` uses).
+
+Deliberately only the standard names: anything else (BST, CET, JST,
+...) is genuinely ambiguous and still warns, as before.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+import dateutil.parser
+
+# Offsets in seconds from UTC.
+NAMED_TIMEZONES: dict[str, int] = {
+    "UT": 0,
+    "UTC": 0,
+    "GMT": 0,
+    "Z": 0,
+    "EST": -5 * 3600,
+    "EDT": -4 * 3600,
+    "CST": -6 * 3600,
+    "CDT": -5 * 3600,
+    "MST": -7 * 3600,
+    "MDT": -6 * 3600,
+    "PST": -8 * 3600,
+    "PDT": -7 * 3600,
+}
+
+
+def parse_date_header(value: str | None) -> datetime | None:
+    """Parse an RFC 2822 Date header; None when missing or unparseable.
+
+    Named zones resolve to their conventional offsets instead of
+    warning and coming back naive.
+    """
+    if not value:
+        return None
+    try:
+        return dateutil.parser.parse(value, tzinfos=NAMED_TIMEZONES)
+    except (ValueError, OverflowError, TypeError):
+        return None

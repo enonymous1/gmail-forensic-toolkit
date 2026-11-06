@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.13.1 — 2026-11-06
+
+### Fixed
+
+- Date headers using a named timezone (UT, GMT, EST/EDT, CST/CDT,
+  MST/MDT, PST/PDT) no longer warn `UnknownTimezoneWarning` and come
+  back naive: a new shared `parse_date_header` helper
+  (`gmail_toolkit/dates.py`) teaches `dateutil.parser.parse` the
+  standard names via `tzinfos`, using the conventional offsets (the
+  same table `email.utils` uses), so those dates are now aware and
+  correct instead of being treated as UTC — a few hours wrong. All
+  four Date-parsing sites use it (Takeout `parse_message`, the
+  shallow preview summary, the API `process_email` path, and the
+  `get_sender_timezone` inference, which now returns the zone name
+  for such dates as documented). Truly unknown zone names still warn
+  and come back naive, as before; a future dateutil version raising
+  on the standard names is no longer a risk. Missing or unparseable
+  dates still return None.
+
 ## 2.13.0 — 2026-11-06
 
 ### Changed

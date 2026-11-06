@@ -25,6 +25,14 @@ Import contract, mirroring the explorer's ingester:
   span, top senders, new-vs-duplicate breakdown), and ``import
   --dry-run`` runs the import logic with writes disabled, so a large
   Takeout can be scoped before committing to it.
+- The path argument may be a single .mbox file, a directory, or a
+  Takeout .zip: a directory is scanned recursively for .mbox files
+  and for .zip files holding .mbox entries, and a .mbox inside a zip
+  is extracted to a temporary directory for the run. With several
+  matches you choose one at a prompt (terminal only); without a
+  terminal the command fails listing the matches. Imported reports
+  record the source as the path given, or ``zip!entry`` for an entry
+  (never the temporary path).
 - ``import --log`` appends one JSON record per message outcome (plus
   a summary record) to a journal file, so errors and skips survive
   the terminal. ``verify`` re-streams a file and reconciles it
@@ -50,10 +58,15 @@ import contextlib
 import hashlib
 import json
 import re
+import sys
+import tempfile
+import zipfile
 from collections import Counter
+from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import cast
+from typing import NoReturn, cast
 
 import typer
 
@@ -284,6 +297,143 @@ def _safe_attachment_name(filename: str | None) -> str:
     return cleaned
 
 
+@dataclass(frozen=True)
+class _MboxCandidate:
+    """One .mbox file a path argument can resolve to."""
+
+    display: str
+    path: Path | None = None
+    zip_path: Path | None = None
+    entry: str | None = None
+
+
+@dataclass
+class _ResolvedMbox:
+    """A resolved .mbox: a readable file plus its source label."""
+
+    path: Path
+    source: str
+
+
+def _fail(message: str) -> NoReturn:
+    typer.echo(f"Error: {message}", err=True)
+    raise typer.Exit(code=1)
+
+
+def _zip_mbox_candidates(zip_path: Path) -> list[_MboxCandidate]:
+    """The .mbox entries inside *zip_path*, as candidates."""
+    with zipfile.ZipFile(zip_path) as zf:
+        return [
+            _MboxCandidate(
+                display=f"{zip_path}!{info.filename}",
+                zip_path=zip_path,
+                entry=info.filename,
+            )
+            for info in zf.infolist()
+            if not info.is_dir() and info.filename.lower().endswith(".mbox")
+        ]
+
+
+def _collect_mbox_candidates(path: Path) -> list[_MboxCandidate]:
+    """Collect every .mbox *path* can mean, sorted by display string.
+
+    A bare .mbox file is itself the one candidate. A directory is
+    scanned recursively for .mbox files and for .zip files holding
+    .mbox entries (an unreadable zip found in a scan is skipped). A
+    .zip is read for its .mbox entries.
+    """
+    if path.is_file():
+        if path.suffix.lower() == ".mbox":
+            return [_MboxCandidate(display=str(path), path=path)]
+        if path.suffix.lower() == ".zip":
+            try:
+                return _zip_mbox_candidates(path)
+            except (zipfile.BadZipFile, OSError):
+                _fail(f"{path} is not a readable .zip file.")
+        _fail(f"{path} is not an .mbox file, a directory, or a .zip file.")
+    if path.is_dir():
+        try:
+            files = sorted(path.rglob("*"))
+        except OSError as exc:
+            _fail(f"cannot list {path}: {exc}")
+        candidates: list[_MboxCandidate] = []
+        for item in files:
+            if not item.is_file():
+                continue
+            if item.suffix.lower() == ".mbox":
+                candidates.append(_MboxCandidate(display=str(item), path=item))
+            elif item.suffix.lower() == ".zip":
+                try:
+                    candidates.extend(_zip_mbox_candidates(item))
+                except (zipfile.BadZipFile, OSError):
+                    continue
+        return sorted(candidates, key=lambda c: c.display)
+    _fail(f"{path} does not exist.")
+
+
+def _stdin_is_tty() -> bool:
+    return sys.stdin.isatty()
+
+
+def _choose_mbox_candidate(
+    candidates: list[_MboxCandidate], path: Path
+) -> _MboxCandidate:
+    """Pick one candidate: the only one, or ask when there are several.
+
+    With several and no terminal on stdin, fail listing the candidates
+    instead of hanging on a prompt a script cannot answer.
+    """
+    if not candidates:
+        _fail(
+            f"no .mbox file found in {path} "
+            "(looked for *.mbox files and .mbox entries in *.zip files)."
+        )
+    if len(candidates) == 1:
+        return candidates[0]
+    if not _stdin_is_tty():
+        lines = [
+            f"{path} matches {len(candidates)} .mbox files; "
+            "pass one of them explicitly:"
+        ]
+        lines.extend(f"  {i}. {c.display}" for i, c in enumerate(candidates, 1))
+        typer.echo("\n".join(lines), err=True)
+        raise typer.Exit(code=1)
+    typer.echo(f"{path} matches {len(candidates)} .mbox files:")
+    for i, candidate in enumerate(candidates, 1):
+        typer.echo(f"  {i}. {candidate.display}")
+    while True:
+        raw = typer.prompt("Choose a file (number)")
+        try:
+            choice = int(raw)
+        except ValueError:
+            choice = 0
+        if 1 <= choice <= len(candidates):
+            return candidates[choice - 1]
+        typer.echo(f"Enter a number from 1 to {len(candidates)}.", err=True)
+
+
+@contextlib.contextmanager
+def _resolve_mbox_path(path: Path) -> Iterator[_ResolvedMbox]:
+    """Resolve a CLI path argument to one readable .mbox file.
+
+    A bare .mbox file is used as-is. A directory or .zip resolves to
+    its (single, or chosen) .mbox; a .mbox inside a zip is extracted
+    to a temporary directory that lives for the command. The yielded
+    *source* is the label recorded in reports and journals: the path
+    as given, or ``zip!entry`` for an entry (never the temp path).
+    """
+    candidate = _choose_mbox_candidate(_collect_mbox_candidates(path), path)
+    if candidate.path is not None:
+        yield _ResolvedMbox(path=candidate.path, source=candidate.display)
+        return
+    assert candidate.zip_path is not None and candidate.entry is not None
+    with tempfile.TemporaryDirectory(prefix="gmail-toolkit-mbox-") as tmp:
+        dest = Path(tmp) / Path(candidate.entry).name
+        with zipfile.ZipFile(candidate.zip_path) as zf:
+            dest.write_bytes(zf.read(candidate.entry))
+        yield _ResolvedMbox(path=dest, source=candidate.display)
+
+
 def import_mbox(
     mbox_path: Path,
     exports_dir: Path = Path("exports"),
@@ -294,6 +444,7 @@ def import_mbox(
     log_path: Path | None = None,
     extract_attachments: bool = False,
     save_eml: bool = False,
+    source_label: str | None = None,
 ) -> dict[str, int]:
     """Import *mbox_path*; return counts of total/imported/duplicates/errors.
 
@@ -316,6 +467,7 @@ def import_mbox(
     recorded in frontmatter and in the journal.
     """
     _warn_missing_brands(brands_path)
+    source = source_label if source_label is not None else str(mbox_path)
     counts = {
         "total": 0,
         "imported": 0,
@@ -426,7 +578,7 @@ def import_mbox(
                         for attachment, target in planned
                     ]
                     extras: dict[str, object] = {
-                        "SourceFile": str(mbox_path),
+                        "SourceFile": source,
                         "Attachments": [
                             f"{a.filename or '(unnamed)'} "
                             f"({a.content_type}, {a.size_bytes} bytes)"
@@ -534,7 +686,7 @@ def import_mbox(
                 json.dumps(
                     {
                         "event": "summary",
-                        "source": str(mbox_path),
+                        "source": source,
                         "dry_run": dry_run,
                         **counts,
                     }
@@ -782,7 +934,10 @@ def verify_mbox(
 @app.command(name="import")
 def import_command(
     mbox_path: Path = typer.Argument(
-        ..., exists=True, help="Path to the .mbox file to import."
+        ...,
+        exists=True,
+        help="Path to an .mbox file, a directory holding .mbox files, "
+        "or a Takeout .zip.",
     ),
     limit: int | None = typer.Option(
         None,
@@ -827,18 +982,24 @@ def import_command(
     extracted only with ``--extract-attachments`` (otherwise only
     metadata is recorded in the report). Raw message bytes are saved
     only with ``--save-eml`` (otherwise only the report is written).
+    The path may also be a directory (scanned recursively for .mbox
+    files and Takeout .zips) or a Takeout .zip; with several matches
+    you choose one at a prompt when stdin is a terminal, and the
+    command fails listing the matches otherwise.
     """
-    counts = import_mbox(
-        mbox_path,
-        exports_dir,
-        brands_path,
-        limit,
-        dry_run,
-        quiet,
-        log_path,
-        extract_attachments,
-        save_eml,
-    )
+    with _resolve_mbox_path(mbox_path) as resolved:
+        counts = import_mbox(
+            resolved.path,
+            exports_dir,
+            brands_path,
+            limit,
+            dry_run,
+            quiet,
+            log_path,
+            extract_attachments,
+            save_eml,
+            source_label=resolved.source,
+        )
     verb = "would be imported" if dry_run else "imported"
     summary = (
         f"\n{counts['imported']} {verb}, {counts['duplicates']} duplicate(s) "
@@ -860,7 +1021,10 @@ def import_command(
 @app.command()
 def preview(
     mbox_path: Path = typer.Argument(
-        ..., exists=True, help="Path to the .mbox file to scan."
+        ...,
+        exists=True,
+        help="Path to an .mbox file, a directory holding .mbox files, "
+        "or a Takeout .zip to scan.",
     ),
     limit: int | None = typer.Option(
         None,
@@ -880,16 +1044,19 @@ def preview(
     Reports how many messages the file holds, what date span they
     cover, who the top senders are, and how many would be new versus
     duplicates against the existing exports, so a large Takeout can
-    be scoped before running a real import.
+    be scoped before running a real import. The path may also be a
+    directory or a Takeout .zip (see ``import``).
     """
-    data = preview_mbox(mbox_path, exports_dir, brands_path, limit)
+    with _resolve_mbox_path(mbox_path) as resolved:
+        data = preview_mbox(resolved.path, exports_dir, brands_path, limit)
+        source = resolved.source
     date_min = data["date_min"]
     date_max = data["date_max"]
     if isinstance(date_min, datetime) and isinstance(date_max, datetime):
         date_span = f"{date_min.isoformat()} to {date_max.isoformat()}"
     else:
         date_span = "unknown (no parseable dates)"
-    typer.echo(f"Preview: {mbox_path}")
+    typer.echo(f"Preview: {source}")
     typer.echo(f"Messages: {data['total']} ({data['errors']} error(s) skipped)")
     typer.echo(f"Date span: {date_span} ({data['without_date']} without a date)")
     typer.echo(
@@ -922,7 +1089,10 @@ def preview(
 @app.command()
 def verify(
     mbox_path: Path = typer.Argument(
-        ..., exists=True, help="Path to the .mbox file to reconcile."
+        ...,
+        exists=True,
+        help="Path to an .mbox file, a directory holding .mbox files, "
+        "or a Takeout .zip to reconcile.",
     ),
     limit: int | None = typer.Option(
         None,
@@ -944,9 +1114,12 @@ def verify(
     messages have no report, plus any id collisions (same id, different
     body) and unparseable messages. Run it after an import to prove
     the import completed; use the same ``--brands`` the import used.
+    The path may also be a directory or a Takeout .zip (see ``import``).
     """
-    data = verify_mbox(mbox_path, exports_dir, brands_path, limit)
-    typer.echo(f"Verify: {mbox_path}")
+    with _resolve_mbox_path(mbox_path) as resolved:
+        data = verify_mbox(resolved.path, exports_dir, brands_path, limit)
+        source = resolved.source
+    typer.echo(f"Verify: {source}")
     typer.echo(f"Messages: {data['total']} ({data['errors']} error(s) unparseable)")
     typer.echo(
         f"Verified present: {data['verified']}, "

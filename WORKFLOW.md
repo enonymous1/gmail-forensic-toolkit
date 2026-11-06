@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.10.2. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.11.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -49,16 +49,19 @@ scope the file, import it, and prove the import completed. The import
 is fully offline — no Gmail API call, no OAuth.
 
 ```bash
-# Scope it: counts, date span, top senders, new vs duplicates, raw size
-gmail-toolkit mbox preview ~/Takeout/Mail/"All Mail.mbox"
+# Scope it: counts, date span, top senders, new vs duplicates, raw size.
+# The path may be the .mbox file, the Takeout folder, or the .zip —
+# a folder is scanned recursively for .mbox files and for .zips
+# holding them, and with several matches you choose at a prompt.
+gmail-toolkit mbox preview ~/Takeout
 
 # Import it, keeping each message's raw bytes beside its report,
 # with a journal of every outcome
-gmail-toolkit mbox import ~/Takeout/Mail/"All Mail.mbox" --save-eml --log import.jsonl
+gmail-toolkit mbox import ~/Takeout --save-eml --log import.jsonl
 
 # Back-check: every message in the file should have a report,
 # and every saved .eml should exist with a matching hash
-gmail-toolkit mbox verify ~/Takeout/Mail/"All Mail.mbox"
+gmail-toolkit mbox verify ~/Takeout
 ```
 
 What lands where: one forensic Markdown report per message under

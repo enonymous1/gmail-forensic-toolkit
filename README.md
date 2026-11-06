@@ -133,6 +133,9 @@ gmail-toolkit archive contact sender@example.com --limit 100
 # offline, no Gmail API call or OAuth)
 gmail-toolkit mbox import ~/Takeout/Mail/"All Mail.mbox" --limit 1000
 
+# Or point at the Takeout folder (or the .zip) and let it find the .mbox
+gmail-toolkit mbox import ~/Takeout --limit 1000
+
 # Scope a large Takeout before importing it (both write nothing)
 gmail-toolkit mbox preview ~/Takeout/Mail/"All Mail.mbox"
 gmail-toolkit mbox import ~/Takeout/Mail/"All Mail.mbox" --dry-run
@@ -215,7 +218,15 @@ standard-library `mailbox` module (streaming, so multi-gigabyte files
 are never loaded wholesale) and writes the same forensic Markdown
 reports into the same layout, so `gmail-toolkit serve` browses them
 without knowing which source produced them. No Gmail API call, no
-OAuth. Duplicates are skipped by Message-ID header, including messages
+OAuth. The path may also be a directory (scanned recursively for
+`.mbox` files and for Takeout `.zip` files holding `.mbox` entries)
+or a Takeout `.zip` itself, so `mbox import ~/Takeout` works straight
+from the download folder; with several matches you choose one at a
+prompt when stdin is a terminal, and the command fails listing the
+matches otherwise. A `.mbox` inside a zip is extracted to a
+temporary directory for the run, and imported reports record the
+source as the path given, or `zip!entry` for an entry. Duplicates are
+skipped by Message-ID header, including messages
 already imported by an earlier run, and messages without a Message-ID
 get a deterministic `mbox-<hash>` id so re-runs dedupe them too. A
 malformed message is counted and skipped, never fatal. Attachment

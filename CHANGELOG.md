@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.11.0 — 2026-11-06
+
+### Added
+
+- `mbox preview`, `mbox import`, and `mbox verify` now accept a
+  directory or a Takeout `.zip` as well as a bare `.mbox` file
+  (shared resolver in `cli/mbox.py`). A directory is scanned
+  recursively for `.mbox` files and for `.zip` files holding `.mbox`
+  entries; a `.zip` is read for its `.mbox` entries. A `.mbox`
+  inside a zip is extracted to a temporary directory that lives for
+  the command, and imported reports record the source as the path
+  given, or `zip!entry` for an entry (never the temporary path; new
+  `import_mbox(..., source_label=...)` parameter, defaulting to the
+  file path as before). Exactly one match is used with no prompt;
+  with several, you choose one at a numbered prompt when stdin is a
+  terminal, and the command fails listing the matches otherwise, so
+  a script never hangs on a prompt. No match, an unreadable zip, or
+  a path that is none of .mbox/directory/.zip fails with a clean
+  exit-1 error. An explicit `.mbox` path behaves exactly as before.
+
 ## 2.10.2 — 2026-11-06
 
 ### Fixed

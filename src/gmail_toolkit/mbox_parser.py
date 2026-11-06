@@ -287,16 +287,29 @@ def parse_message(msg: Message) -> ParsedMboxMessage:
     )
 
 
-def iter_mbox(path: str | Path) -> Generator[Message, None, None]:
+def iter_mbox(path: str | Path, start_index: int = 0) -> Generator[Message, None, None]:
     """Yield messages from the mbox file at *path*, in file order.
 
     The caller owns closing the generator (``gen.close()``) when it
     stops early, e.g. on ``--limit``; closing releases the file.
     Streaming matters: a Takeout archive can be multi-gigabyte, so the
     file is never loaded wholesale.
+
+    ``start_index`` skips the first messages without parsing them:
+    mailbox keys are sequential ints in file order, so the generator
+    only fetches messages from that key onward. Used by import
+    resume: the boundary scan still runs (every import pays it), but
+    the skipped messages are never fetched or parsed.
     """
     box = mailbox.mbox(path, create=False)
     try:
-        yield from box
+        # .keys() is required: iterating the box itself yields
+        # messages, not keys. mbox keys are sequential ints in file
+        # order at runtime (typeshed types them as str); int() is a
+        # no-op on them and keeps the comparison typed.
+        for key in box.keys():  # noqa: SIM118 - see above
+            if int(key) < start_index:
+                continue
+            yield box.get_message(key)
     finally:
         box.close()

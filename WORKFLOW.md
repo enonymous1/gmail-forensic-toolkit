@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.13.1. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.14.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -64,7 +64,10 @@ clean.
 gmail-toolkit mbox preview ~/Takeout
 
 # Import it, keeping each message's raw bytes beside its report,
-# with a journal of every outcome
+# with a journal of every outcome. A checkpoint is written every
+# 1,000 messages; if the run is interrupted, re-run it with
+# --resume to continue from the checkpoint instead of re-reading
+# the whole file.
 gmail-toolkit mbox import ~/Takeout --save-eml --log import.jsonl
 
 # Back-check: every message in the file should have a report,

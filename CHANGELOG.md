@@ -1,5 +1,33 @@
 # Changelog
 
+## 2.14.0 — 2026-11-06
+
+### Added
+
+- Checkpoint resume for `mbox import` (`--resume`). Every real
+  import writes a checkpoint (`import-checkpoint-<hash>.json` in the
+  exports dir, keyed by the resolved .mbox path) every 1,000
+  messages and deletes it when the run reads the whole file. An
+  interrupted run continued with `--resume` skips already-processed
+  messages without re-fetching or re-parsing them: mailbox keys are
+  sequential ints in file order, so the import seeks to the recorded
+  key (the boundary scan still runs — every import pays it). The
+  checkpoint is only trusted when the .mbox is unchanged (same
+  source, size, and mtime); a missing, corrupt, or stale checkpoint
+  starts from the beginning with a note. Journal records keep global
+  message indices across the resume, and progress lines continue the
+  global count. Measured on a 220 MB / 10,000-message file: the
+  first 6,000 messages took 12.7 s and the resumed 4,000 took
+  9.0 s (a full re-read would be ~21 s). Resume assumes the exports
+  dir is untouched since the interrupted run: a report deleted
+  meanwhile is past the checkpoint and is NOT re-created (re-run
+  without `--resume` to rebuild it). Errored messages count as
+  processed for resume purposes; `mbox verify` lists them as
+  missing. `--resume` cannot be combined with `--dry-run` or
+  `--limit`, and imports from a Takeout .zip cannot be resumed
+  (their extracted file is temporary — extract the .mbox first).
+  Dry runs never write checkpoints.
+
 ## 2.13.1 — 2026-11-06
 
 ### Fixed

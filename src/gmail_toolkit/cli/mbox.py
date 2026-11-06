@@ -29,6 +29,14 @@ Import contract, mirroring the explorer's ingester:
   estimated from the file, messages without a Message-ID not checked
   against the exports); ``--full`` parses every message for exact
   sizes and fallback ids.
+- Every real import writes a checkpoint (``import-checkpoint-
+  <hash>.json`` in the exports dir) every 1,000 messages, deleted
+  when the run reads the whole file. ``import --resume`` continues
+  from it, skipping already-processed messages without re-fetching
+  or re-parsing them; the checkpoint is only trusted when the .mbox
+  is unchanged, and resume assumes the exports dir is untouched
+  since the interrupted run. Imports from a Takeout .zip never get a
+  checkpoint and cannot be resumed (extract the .mbox first).
 - The path argument may be a single .mbox file, a directory, or a
   Takeout .zip: a directory is scanned recursively for .mbox files
   and for .zip files holding .mbox entries, and a .mbox inside a zip
@@ -330,10 +338,16 @@ class _MboxCandidate:
 
 @dataclass
 class _ResolvedMbox:
-    """A resolved .mbox: a readable file plus its source label."""
+    """A resolved .mbox: a readable file plus its source label.
+
+    ``from_zip`` marks an entry extracted to a temporary directory:
+    its file is gone after the command, so it never gets a checkpoint
+    and can never be resumed.
+    """
 
     path: Path
     source: str
+    from_zip: bool = False
 
 
 def _fail(message: str) -> NoReturn:
@@ -344,6 +358,65 @@ def _fail(message: str) -> NoReturn:
 _PROGRESS_EVERY = 1000
 _EXTRACT_CHUNK = 1024 * 1024
 _EXTRACT_PROGRESS_EVERY = 256 * 1024 * 1024
+_CHECKPOINT_VERSION = 1
+# Checkpoints are written as often as progress is reported: one small
+# JSON write per 1,000 messages is negligible next to the import.
+_CHECKPOINT_EVERY = _PROGRESS_EVERY
+
+
+def _checkpoint_path(exports_dir: Path, checkpoint_key: str) -> Path:
+    """Checkpoint file for one source .mbox, inside the exports dir.
+
+    The key is the resolved absolute path of the loose .mbox, so the
+    same file found via different spellings shares one checkpoint.
+    Zip entries never get one (their extracted file is temporary).
+    """
+    digest = hashlib.sha256(checkpoint_key.encode("utf-8")).hexdigest()[:12]
+    return Path(exports_dir) / f"import-checkpoint-{digest}.json"
+
+
+def _write_checkpoint(
+    path: Path, source_key: str, size: int, mtime: float, next_index: int
+) -> None:
+    """Atomically record how far an import got (next message to read)."""
+    ensure_directory(path.parent)
+    write_text_atomic(
+        path,
+        json.dumps(
+            {
+                "version": _CHECKPOINT_VERSION,
+                "source": source_key,
+                "size": size,
+                "mtime": mtime,
+                "next_index": next_index,
+            }
+        ),
+    )
+
+
+def _read_checkpoint(path: Path, source_key: str, size: int, mtime: float) -> int:
+    """Next message index to resume from, or 0 when there is no usable
+    checkpoint: missing, corrupt, wrong version, or the .mbox changed
+    (different source, size, or mtime) since it was written, which
+    would make the recorded offsets wrong."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    if not isinstance(data, dict):
+        return 0
+    if data.get("version") != _CHECKPOINT_VERSION:
+        return 0
+    if (
+        data.get("source") != source_key
+        or data.get("size") != size
+        or data.get("mtime") != mtime
+    ):
+        return 0
+    next_index = data.get("next_index")
+    if not isinstance(next_index, int) or next_index < 0:
+        return 0
+    return next_index
 
 
 def _format_size(size: int) -> str:
@@ -492,7 +565,7 @@ def _resolve_mbox_path(path: Path) -> Iterator[_ResolvedMbox]:
                     if copied >= next_report:
                         typer.echo(f"  ... {_format_size(copied)} extracted", err=True)
                         next_report += _EXTRACT_PROGRESS_EVERY
-            yield _ResolvedMbox(path=dest, source=candidate.display)
+            yield _ResolvedMbox(path=dest, source=candidate.display, from_zip=True)
 
 
 def import_mbox(
@@ -507,6 +580,8 @@ def import_mbox(
     save_eml: bool = False,
     source_label: str | None = None,
     progress: Callable[[int], None] | None = None,
+    resume: bool = False,
+    checkpoint_key: str | None = None,
 ) -> dict[str, int]:
     """Import *mbox_path*; return counts of total/imported/duplicates/errors.
 
@@ -527,6 +602,19 @@ def import_mbox(
     its report as ``<stem>.eml`` (never by default: it duplicates the
     .mbox on disk, roughly 1x its size), with the filename and SHA-256
     recorded in frontmatter and in the journal.
+
+    A checkpoint (``import-checkpoint-<hash>.json`` in the exports
+    dir) is written every 1,000 messages during every real import, so
+    an interrupted run can be continued with ``resume``: messages
+    already processed are skipped without being re-fetched or
+    re-parsed (the boundary scan still runs — every import pays it).
+    The checkpoint is deleted when a run reads the whole file. Resume
+    assumes the exports dir is untouched since the interrupted run:
+    a report deleted meanwhile is past the checkpoint and is NOT
+    re-created; re-run without ``--resume`` to rebuild it. A
+    checkpoint is only trusted when the .mbox is unchanged (same
+    source, size, and mtime); otherwise the run starts from the
+    beginning. Dry runs never write checkpoints.
     """
     _warn_missing_brands(brands_path)
     source = source_label if source_label is not None else str(mbox_path)
@@ -535,24 +623,101 @@ def import_mbox(
         "imported": 0,
         "duplicates": 0,
         "errors": 0,
+        "resumed": 0,
         "attachments": 0,
         "attachment_bytes": 0,
         "eml_files": 0,
         "eml_bytes": 0,
     }
     tracker = _DedupeTracker(exports_dir)
+    # Checkpointing needs the file's identity (size + mtime) to trust
+    # a recorded offset; without it, or for a dry run, no checkpoint
+    # is written and resume has nothing to read.
+    checkpoint_path: Path | None = None
+    checkpoint_size: int | None = None
+    checkpoint_mtime: float | None = None
+    resumed_from = 0
+    checkpoint_warned = False
+    if checkpoint_key is not None and not dry_run:
+        try:
+            stat = mbox_path.stat()
+        except OSError:
+            stat = None
+        if stat is not None:
+            checkpoint_path = _checkpoint_path(exports_dir, checkpoint_key)
+            checkpoint_size = stat.st_size
+            checkpoint_mtime = stat.st_mtime
+            if resume:
+                if checkpoint_path.exists():
+                    resumed_from = _read_checkpoint(
+                        checkpoint_path,
+                        checkpoint_key,
+                        checkpoint_size,
+                        checkpoint_mtime,
+                    )
+                    if resumed_from:
+                        typer.echo(
+                            f"Resuming from checkpoint: skipping "
+                            f"{resumed_from} message(s) already processed.",
+                            err=True,
+                        )
+                    else:
+                        typer.echo(
+                            "Checkpoint found but unusable (the .mbox "
+                            "changed or the checkpoint is corrupt); "
+                            "starting from the beginning.",
+                            err=True,
+                        )
+                else:
+                    typer.echo(
+                        "No checkpoint found; starting from the beginning.",
+                        err=True,
+                    )
+                counts["resumed"] = resumed_from
+
+    def _save_checkpoint(next_index: int) -> None:
+        """Best-effort checkpoint write; a failure warns once and the
+        import carries on (the worst case is a full re-read later)."""
+        nonlocal checkpoint_warned
+        if (
+            checkpoint_path is None
+            or checkpoint_key is None
+            or checkpoint_size is None
+            or checkpoint_mtime is None
+        ):
+            return
+        try:
+            _write_checkpoint(
+                checkpoint_path,
+                checkpoint_key,
+                checkpoint_size,
+                checkpoint_mtime,
+                next_index,
+            )
+        except OSError as exc:
+            if not checkpoint_warned:
+                checkpoint_warned = True
+                typer.echo(
+                    f"Warning: could not write checkpoint: {exc}; "
+                    "resume will not be available for this run.",
+                    err=True,
+                )
+
     log_handle = None
     if log_path is not None:
         ensure_directory(Path(log_path).parent)
         log_handle = Path(log_path).open("a", encoding="utf-8")  # noqa: SIM115 - closed in finally below
-    messages = iter_mbox(mbox_path)
+    completed = False
+    messages = iter_mbox(mbox_path, start_index=resumed_from)
     try:
-        for index, msg in enumerate(messages):
+        for index, msg in enumerate(messages, start=resumed_from):
             if limit is not None and counts["total"] >= limit:
                 break
             counts["total"] += 1
             if progress is not None and counts["total"] % _PROGRESS_EVERY == 0:
-                progress(counts["total"])
+                # Global message number, so a resumed run's progress
+                # continues the count instead of restarting it.
+                progress(resumed_from + counts["total"])
             record_id: str | None = None
             written: list[Path] = []
             attach_dir: Path | None = None
@@ -743,6 +908,16 @@ def import_mbox(
                         )
                         + "\n"
                     )
+            # Both outcomes count as processed: the message was read and
+            # its outcome decided, so a resume may skip past it. (An
+            # errored message is retried only by a full re-run; verify
+            # lists it as missing.)
+            if checkpoint_path is not None and counts["total"] % _CHECKPOINT_EVERY == 0:
+                _save_checkpoint(resumed_from + counts["total"])
+        else:
+            # The iterator was exhausted without a limit break: every
+            # message was processed, so there is nothing to resume.
+            completed = True
     finally:
         messages.close()
         if log_handle is not None:
@@ -758,6 +933,14 @@ def import_mbox(
                 + "\n"
             )
             log_handle.close()
+        if checkpoint_path is not None:
+            if completed:
+                # Nothing left to resume.
+                checkpoint_path.unlink(missing_ok=True)
+            elif counts["total"] > 0:
+                # Interrupted, limited, or failed mid-run: record the
+                # exact position so the next --resume continues here.
+                _save_checkpoint(resumed_from + counts["total"])
     return counts
 
 
@@ -1152,6 +1335,14 @@ def import_command(
         "--save-eml",
         help="Save each new message's raw bytes as <stem>.eml beside its report.",
     ),
+    resume: bool = typer.Option(
+        False,
+        "--resume",
+        help="Continue an interrupted import from its checkpoint, "
+        "skipping messages already processed. The checkpoint is "
+        "written during every import; without this flag a run restarts "
+        "from the beginning.",
+    ),
 ) -> None:
     """Import a Takeout .mbox file as forensic Markdown reports.
 
@@ -1164,8 +1355,26 @@ def import_command(
     files and Takeout .zips) or a Takeout .zip; with several matches
     you choose one at a prompt when stdin is a terminal, and the
     command fails listing the matches otherwise.
+
+    An interrupted import leaves a checkpoint (``import-checkpoint-
+    <hash>.json`` in the exports dir) recording how far it got;
+    ``--resume`` continues from it instead of re-reading the whole
+    file. Resume assumes the exports dir is untouched since the
+    interrupted run and the .mbox is unchanged; a report deleted
+    meanwhile is not re-created (re-run without ``--resume`` to
+    rebuild it). Imports from a Takeout .zip cannot be resumed:
+    extract the .mbox first.
     """
+    if resume and dry_run:
+        raise typer.BadParameter("--resume cannot be combined with --dry-run")
+    if resume and limit is not None:
+        raise typer.BadParameter("--resume cannot be combined with --limit")
     with _resolve_mbox_path(mbox_path) as resolved:
+        if resume and resolved.from_zip:
+            _fail(
+                "cannot resume an import from a Takeout .zip entry: "
+                "extract the .mbox first, then resume from the loose file"
+            )
         typer.echo(
             f"Importing {resolved.source} "
             f"({_format_size(resolved.path.stat().st_size)})...",
@@ -1183,6 +1392,8 @@ def import_command(
             save_eml,
             source_label=resolved.source,
             progress=None if quiet else _report_scan_progress,
+            resume=resume,
+            checkpoint_key=None if resolved.from_zip else str(resolved.path.resolve()),
         )
     verb = "would be imported" if dry_run else "imported"
     summary = (
@@ -1190,6 +1401,11 @@ def import_command(
         f"skipped, {counts['errors']} error(s) skipped, "
         f"{counts['total']} read."
     )
+    if counts["resumed"]:
+        summary += (
+            f" Resumed from checkpoint: {counts['resumed']} message(s) "
+            "already processed."
+        )
     if extract_attachments:
         summary += (
             f" {counts['attachments']} attachment(s) extracted "

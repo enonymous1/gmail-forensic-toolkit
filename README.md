@@ -258,6 +258,19 @@ write nothing, not even the exports directory:
   what would be imported, skipped as duplicates, or skipped as
   errors. Add `--quiet` to a real import to print only the summary
   instead of one line per message.
+- Every real import writes a checkpoint (`import-checkpoint-
+  <hash>.json` in the exports dir) every 1,000 messages, deleted
+  when the run reads the whole file. If a run is interrupted,
+  `gmail-toolkit mbox import <file.mbox> --resume` continues from
+  it, skipping already-processed messages without re-fetching or
+  re-parsing them (measured: a retry after 6,000 of 10,000 messages
+  took 9.0 s instead of ~21 s for a full re-read). The checkpoint is
+  only trusted when the .mbox is unchanged, and resume assumes the
+  exports dir is untouched since the interrupted run — a report
+  deleted meanwhile is not re-created (re-run without `--resume` to
+  rebuild it). Imports from a Takeout .zip cannot be resumed:
+  extract the .mbox first. `--resume` cannot be combined with
+  `--dry-run` or `--limit`.
 
 After an import, prove it completed instead of trusting the summary
 that scrolled by:
@@ -274,8 +287,9 @@ that scrolled by:
   collisions — same id, different body — which plain dedupe cannot
   see, including two distinct messages without a Message-ID that
   collided on one fallback id. Re-running an import is already safe
-  (dedupe skips what is imported, writes are atomic), so resume is
-  just re-running it; verify is what tells you it finished. Use the
+  (dedupe skips what is imported, writes are atomic), and
+  `--resume` skips re-reading what a checkpoint already covered;
+  verify is what tells you it finished. Use the
   same `--brands` for verify as for the import, since brand
   resolution decides which directory a report lives in.
 

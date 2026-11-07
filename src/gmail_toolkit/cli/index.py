@@ -114,6 +114,9 @@ def search(
         "--hash",
         help="Only messages with an attachment of this SHA-256 (a prefix matches).",
     ),
+    tag: str | None = typer.Option(
+        None, "--tag", help="Only messages carrying this tag."
+    ),
     limit: int = typer.Option(
         20,
         "--limit",
@@ -123,9 +126,9 @@ def search(
 ) -> None:
     """Full-text search over indexed reports, best matches first.
 
-    With no search terms, the indicator filters pivot on their own:
-    every message linking to a domain, carrying an IP, or holding an
-    attachment hash, most recent first.
+    With no search terms, the indicator and tag filters pivot on their
+    own: every message linking to a domain, carrying an IP, holding an
+    attachment hash, or carrying a tag, most recent first.
     """
     db_path = _resolve_db(exports_dir, db)
     try:
@@ -138,6 +141,7 @@ def search(
             ip=ip,
             url=url,
             sha=sha,
+            tag=tag,
             limit=limit,
         )
     except (FileNotFoundError, sqlite3.OperationalError) as exc:

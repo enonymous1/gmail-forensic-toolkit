@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.16.0 — 2026-11-06
+
+### Added
+
+- Non-destructive tags on reports, in a sidecar database. `tags add`
+  / `tags remove` / `tags show` / `tags list` work on `exports/tags.db`
+  (schema v1: report path, tag, UTC timestamp), keyed by report path
+  relative to `exports/`. Tags compare case-insensitively
+  (`Relevant` and `relevant` are the same tag; the spelling stored is
+  the one first added) and tagging is idempotent. The sidecar exists
+  so the index can never wipe a tag: `index.db` is a derived cache
+  that a rebuild deletes and recreates, and deleting it loses nothing
+  the investigator added — tags survive a full rebuild, an
+  incremental update, and deleting the index outright. `index search`
+  gains `--tag`, which joins the sidecar with `ATTACH` (most recent
+  first when used without search terms); with no tags database, a tag
+  search matches nothing and creates no file. A report must exist
+  under the exports directory to be tagged. Not covered: tags in the
+  viewer, tag stats in `index stats`, bulk tagging (a shell loop over
+  `tags add` does it for now).
+
 ## 2.15.0 — 2026-11-06
 
 ### Added

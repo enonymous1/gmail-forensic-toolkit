@@ -555,6 +555,7 @@ def search_index(
     ip: str | None = None,
     url: str | None = None,
     sha: str | None = None,
+    tag: str | None = None,
     limit: int = 20,
 ) -> list[dict[str, Any]]:
     """FTS5 search over brand/sender/subject/body, best matches first.
@@ -563,12 +564,24 @@ def search_index(
     indicator lists and can be used on their own (no search terms) to
     pivot: all messages linking to a domain, carrying an IP, holding
     an exact URL, or holding an attachment hash. ``sha`` also matches
-    a hash prefix. Without search terms or any filter, no rows match.
+    a hash prefix. ``tag`` matches messages carrying that tag in the
+    sidecar tags database (``tags.db`` next to this index); with no
+    tags database, no message can match. Without search terms or any
+    filter, no rows match.
     """
     db = _require_db(Path(db_path))
     fts = _fts_query(query) if query else None
     conditions: list[str] = []
     params: list[Any] = []
+    tags_db: Path | None = None
+    tag_param: str | None = None
+    if tag is not None:
+        tag_param = tag.strip()
+        if not tag_param:
+            return []
+        tags_db = db.parent / "tags.db"
+        if not tags_db.is_file():
+            return []
 
     def _add(condition: str, value: Any) -> None:
         conditions.append(condition)
@@ -594,6 +607,13 @@ def search_index(
             "m.attachment_sha256 LIKE ? ESCAPE '\\'",
             f"%{_like_escape(sha.lower())}%",
         )
+    if tag_param is not None:
+        # Tags live in a sidecar database, not the index: the tag
+        # column is COLLATE NOCASE, so either spelling matches.
+        _add(
+            "m.report_path IN (SELECT report_path FROM tags.annotations WHERE tag = ?)",
+            tag_param,
+        )
 
     columns = (
         "SELECT m.report_path, m.message_id, m.brand, m.sender, m.subject,"
@@ -601,6 +621,8 @@ def search_index(
     )
     connection = _connect(db)
     try:
+        if tags_db is not None:
+            connection.execute("ATTACH DATABASE ? AS tags", (str(tags_db),))
         if fts is not None:
             sql = (
                 columns + " snippet(messages_fts, 3, '«', '»', '…', 24) AS snippet"

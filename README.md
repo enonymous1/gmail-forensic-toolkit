@@ -475,6 +475,35 @@ saved raw messages (see below). Version 5 adds `urls`, `domains`,
 The viewer is not wired to the index yet; that is a later step,
 not part of this release.
 
+### Tags (non-destructive annotations)
+
+Tags are the investigator's workspace — "Relevant", "Privileged",
+"Reviewed", "Follow-up" — and they never touch the evidence: the
+report files, the `.mbox`, and `index.db` are all read-only as far
+as tagging is concerned. They live in a sidecar database,
+`exports/tags.db`, keyed by report path, so an index rebuild (which
+deletes and recreates `index.db`) cannot wipe them, and deleting the
+index loses nothing the investigator added.
+
+```bash
+gmail-toolkit tags add Example/sender_at_example_com/2026-07-21_1000_Subject.md Relevant
+gmail-toolkit tags show Example/sender_at_example_com/2026-07-21_1000_Subject.md
+gmail-toolkit tags list
+gmail-toolkit tags list --tag Relevant
+gmail-toolkit tags remove Example/sender_at_example_com/2026-07-21_1000_Subject.md Relevant
+gmail-toolkit index search --tag Relevant
+gmail-toolkit index search budgets --tag Relevant
+```
+
+Tagging is idempotent (adding a tag that is already there, or
+removing one that is not, reports the fact and exits 0), tags
+compare case-insensitively, and a report must exist under the
+exports directory to be tagged. `index search --tag` joins the
+sidecar with `ATTACH`; with no tags database it matches nothing
+and creates no file. Not covered: tags in the viewer, tag stats in
+`index stats`, bulk tagging (a shell loop over `tags add` does it
+for now).
+
 ### Local viewer (read-only)
 
 `gmail-toolkit serve` starts a browser view over `./exports` (or

@@ -19,6 +19,7 @@ from . import (
     restore_metadata,
     scrape_senders,
     serve,
+    tags,
 )
 
 app = typer.Typer(help="Gmail Forensic Toolkit CLI")
@@ -67,6 +68,7 @@ app.add_typer(labels.app, name="labels")
 app.add_typer(calendar.app, name="calendar")
 app.add_typer(mbox.app, name="mbox")
 app.add_typer(index.app, name="index")
+app.add_typer(tags.app, name="tags")
 
 # A top-level command, not a group: serving is a mode switch, and
 # "gmail-toolkit serve" reads better than "gmail-toolkit viewer serve".

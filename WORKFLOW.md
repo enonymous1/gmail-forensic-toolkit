@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.15.0. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.16.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -118,10 +118,15 @@ threading and authentication headers, attachment info, the `.eml`
 catalog, and the structured indicators — searchable with FTS5, and
 pivotable by indicator: `index search --domain evil.example.org`,
 `--ip 203.0.113.7`, `--url <exact URL>`, or `--hash <SHA-256 or
-prefix>`, with no search terms needed. Deleting it loses nothing;
-`index update` rebuilds it. `gmail-toolkit labels inventory` shows the
-live account's current labels, for comparison with what the Takeout
-carried.
+prefix>`, with no search terms needed. Tag reports as you review
+them — `tags add <report> Relevant` — in the sidecar `exports/tags.db`
+(never in the index, so a rebuild cannot wipe a tag); `tags list`
+shows every tag with its count, and `index search --tag Relevant`
+finds the tagged reports. Deleting the index loses nothing;
+`index update` rebuilds it. The tags file is the investigator's own
+data, not derived — deleting it deletes the tags.
+`gmail-toolkit labels inventory` shows the live account's current
+labels, for comparison with what the Takeout carried.
 
 ## 3. Define the structure
 
@@ -170,6 +175,7 @@ Check the result with `gmail-toolkit labels inventory`.
 |---|---|
 | Reports + `.eml` files | `exports/<Brand>/<Sender>/` |
 | Search index (derived cache) | `exports/index.db` |
+| Tags (investigator workspace) | `exports/tags.db` |
 | Import journal | wherever `--log` pointed (`import.jsonl`) |
 | Apply journal | wherever `--log` pointed (`organize-apply.jsonl`) |
 | Organize plan (the structure) | `organize-plan.json` (or your `--output`) |

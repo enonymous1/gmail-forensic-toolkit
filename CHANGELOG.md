@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.20.0 — 2026-11-07
+
+### Added
+
+- The viewer is now index-backed. When `exports/index.db` exists,
+  `gmail-toolkit serve` reads the report list from it instead of
+  re-reading and YAML-parsing every report file on each page load:
+  home counts and `/reports` answer in milliseconds, and `/reports`
+  is paginated at 100 per page (newest first, by message instant
+  when the index has `date_utc`). Measured on 5,000 reports: `/`
+  23.6s → 0.16s, `/reports` 20s and a 1.6 MB page → 0.07s and a
+  35 KB page; at 300k reports the old scan extrapolates to ~27
+  minutes per load. The search box is the same substring over
+  sender, subject, brand, and type as before. Without an index the
+  viewer falls back to scanning the files (correct but slow at
+  scale, still paginated); a corrupt or otherwise unusable index
+  also falls back. The viewer opens the index read-only and never
+  creates or modifies it, and an index without `date_utc` (older
+  schema) still works, ordering by the wall-clock date string.
+
 ## 2.19.0 — 2026-11-07
 
 ### Added

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import csv
 import json
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,13 @@ import yaml
 from flask import Flask, Response, abort, render_template, request
 
 from .paths import iter_report_paths
+
+# Reports per page on /reports. The list used to render every report
+# in one table, which is a ~100 MB page at 300k reports.
+PAGE_SIZE = 100
+
+# Columns the index-backed listing needs from the messages table.
+_INDEX_COLUMNS = {"report_path", "brand", "sender", "subject", "date", "type", "scope"}
 
 # Columns shown on the calendar page. Event CSVs come in two shapes
 # (full events vs upcoming), so only columns present in a row are shown.
@@ -72,6 +80,133 @@ def _parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
     if not isinstance(data, dict):
         return {}, text
     return data, text[closing + 5 :]
+
+
+def _escape_like(value: str) -> str:
+    """Escape ``%``, ``_``, and ``\\`` for a SQL LIKE pattern."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _index_state(root: Path) -> tuple[sqlite3.Connection, bool] | None:
+    """Open ``root/index.db`` read-only; ``(connection, has_date_utc)``.
+
+    Returns None when there is no index, or when it is not usable
+    (not a database, no messages table, missing columns). The viewer
+    never creates or modifies the index — the connection is
+    ``mode=ro`` — and any failure here falls back to the file scan,
+    so a bad index can only make the viewer slow, never broken.
+    """
+    db = root / "index.db"
+    if not db.is_file():
+        return None
+    try:
+        connection = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
+    except sqlite3.Error:
+        return None
+    try:
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(messages)")}
+    except sqlite3.Error:
+        connection.close()
+        return None
+    if not columns >= _INDEX_COLUMNS:
+        connection.close()
+        return None
+    return connection, "date_utc" in columns
+
+
+def _page_number(raw: str) -> int:
+    """Parse a ``page`` query value; anything invalid is page 1."""
+    try:
+        page = int(raw)
+    except ValueError:
+        return 1
+    return max(page, 1)
+
+
+def _index_where(brand: str = "", query: str = "") -> tuple[str, list[Any]]:
+    """The WHERE clause (and params) the brand/search filters share."""
+    conditions: list[str] = []
+    params: list[Any] = []
+    if brand:
+        conditions.append("brand = ?")
+        params.append(brand)
+    if query:
+        conditions.append(
+            "(LOWER(sender) || ' ' || LOWER(subject) || ' ' || LOWER(brand)"
+            " || ' ' || LOWER(type)) LIKE ? ESCAPE '\\'"
+        )
+        params.append(f"%{_escape_like(query.lower())}%")
+    where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
+    return where, params
+
+
+def _index_total(
+    connection: sqlite3.Connection, *, brand: str = "", query: str = ""
+) -> int:
+    """How many reports the filters match, for pagination."""
+    where, params = _index_where(brand, query)
+    return connection.execute(
+        f"SELECT COUNT(*) FROM messages{where}", params
+    ).fetchone()[0]
+
+
+def _index_brands(connection: sqlite3.Connection) -> list[str]:
+    """Every non-empty brand, for the filter dropdown."""
+    return [
+        row[0]
+        for row in connection.execute(
+            "SELECT DISTINCT brand FROM messages WHERE brand != '' ORDER BY brand"
+        )
+    ]
+
+
+def _index_page(
+    connection: sqlite3.Connection,
+    has_epoch: bool,
+    *,
+    brand: str = "",
+    query: str = "",
+    page: int = 1,
+) -> list[dict[str, Any]]:
+    """One page of reports from the index.
+
+    Ordering is by the message instant (``date_utc``) when the index
+    has it, else by the wall-clock date string — the same order the
+    file scan produces. The search box is the same substring the file
+    scan does (one literal substring over sender, subject, brand, and
+    type, joined with spaces), not the FTS query ``index search``
+    runs. SQLite LIKE is ASCII case-insensitive, so a non-ASCII case
+    difference can miss here where the file scan would match.
+    """
+    where, params = _index_where(brand, query)
+    order = "date_utc DESC, report_path" if has_epoch else "date DESC, report_path"
+    offset = (page - 1) * PAGE_SIZE
+    rows = connection.execute(
+        "SELECT report_path, brand, sender, subject, date, type, scope"
+        f" FROM messages{where} ORDER BY {order} LIMIT ? OFFSET ?",
+        [*params, PAGE_SIZE, offset],
+    ).fetchall()
+    return [
+        {
+            "rel": report_path,
+            "brand": brand,
+            "sender": sender,
+            "subject": subject,
+            "date": date,
+            "type": type,
+            "scope": scope,
+        }
+        for report_path, brand, sender, subject, date, type, scope in rows
+    ]
+
+
+def _index_counts(connection: sqlite3.Connection) -> tuple[int, int, int]:
+    """(report, sender, brand) counts for the home page, from the index."""
+    row = connection.execute(
+        "SELECT COUNT(*), COUNT(DISTINCT NULLIF(sender, '')),"
+        " COUNT(DISTINCT NULLIF(brand, '')) FROM messages"
+    ).fetchone()
+    return row[0], row[1], row[2]
 
 
 def _list_reports(root: Path) -> list[dict[str, Any]]:
@@ -148,15 +283,26 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
 
     @app.get("/")
     def index() -> str:
-        reports = _list_reports(root)
         labels, _warning = _read_labels(root)
         _calendars, events = _read_calendar(root)
+        state = _index_state(root)
+        if state is not None:
+            connection, _has_epoch = state
+            try:
+                report_count, sender_count, brand_count = _index_counts(connection)
+            finally:
+                connection.close()
+        else:
+            reports = _list_reports(root)
+            report_count = len(reports)
+            sender_count = len({r["sender"] for r in reports if r["sender"]})
+            brand_count = len({r["brand"] for r in reports if r["brand"]})
         return render_template(
             "index.html",
             exports_dir=str(root),
-            report_count=len(reports),
-            sender_count=len({r["sender"] for r in reports if r["sender"]}),
-            brand_count=len({r["brand"] for r in reports if r["brand"]}),
+            report_count=report_count,
+            sender_count=sender_count,
+            brand_count=brand_count,
             label_count=len(labels),
             event_count=len(events),
         )
@@ -165,18 +311,41 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
     def reports() -> str:
         query = request.args.get("q", "").strip()
         brand = request.args.get("brand", "").strip()
-        found = _list_reports(root)
-        brands = sorted({r["brand"] for r in found if r["brand"]})
-        if brand:
-            found = [r for r in found if r["brand"] == brand]
-        if query:
-            lowered = query.lower()
-            found = [
-                r
-                for r in found
-                if lowered
-                in " ".join([r["sender"], r["subject"], r["brand"], r["type"]]).lower()
-            ]
+        page = _page_number(request.args.get("page", "1"))
+        state = _index_state(root)
+        if state is not None:
+            connection, has_epoch = state
+            try:
+                # Total first, so an out-of-range page clamps to the
+                # last page instead of rendering empty.
+                total = _index_total(connection, brand=brand, query=query)
+                brands = _index_brands(connection)
+                total_pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
+                page = min(page, total_pages)
+                found = _index_page(
+                    connection, has_epoch, brand=brand, query=query, page=page
+                )
+            finally:
+                connection.close()
+        else:
+            found = _list_reports(root)
+            brands = sorted({r["brand"] for r in found if r["brand"]})
+            if brand:
+                found = [r for r in found if r["brand"] == brand]
+            if query:
+                lowered = query.lower()
+                found = [
+                    r
+                    for r in found
+                    if lowered
+                    in " ".join(
+                        [r["sender"], r["subject"], r["brand"], r["type"]]
+                    ).lower()
+                ]
+            total = len(found)
+            total_pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
+            page = min(page, total_pages)
+            found = found[(page - 1) * PAGE_SIZE : page * PAGE_SIZE]
         return render_template(
             "reports.html",
             exports_dir=str(root),
@@ -184,6 +353,9 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
             brands=brands,
             query=query,
             brand=brand,
+            page=page,
+            total_pages=total_pages,
+            total=total,
         )
 
     @app.get("/report/<path:rel>")

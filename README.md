@@ -488,9 +488,7 @@ saved raw messages (see below). Version 5 adds `urls`, `domains`,
 Version 6 adds a `participants` table (bare address + role per
 message, from/to/cc only) and a `date_utc` epoch column, so
 filter-only searches order by true instant instead of wall-clock
-string.
-The viewer is not wired to the index yet; that is a later step,
-not part of this release.
+string. The viewer reads from this index when it exists (see below).
 
 ### Tags (non-destructive annotations)
 
@@ -528,6 +526,17 @@ for now).
 Routes: home counts, `/reports` with search and brand filter, one
 report rendered as HTML plus a raw-Markdown view, `/labels` for the
 label inventory, and `/calendar` for calendars and exported events.
+
+When `exports/index.db` exists, the viewer reads the report list
+from it instead of scanning every report file: home counts and
+`/reports` answer in milliseconds, and `/reports` is paginated at
+100 per page (newest first, by message instant when the index has
+`date_utc`). The search box is the same substring over sender,
+subject, brand, and type as before. Without an index the viewer
+falls back to scanning the files — correct, but slow at hundreds of
+thousands of reports, and still paginated. A corrupt or otherwise
+unusable index also falls back to the scan; the viewer opens the
+index read-only and never creates or modifies it.
 
 It is read-only by construction: every route is GET-only, the viewer
 never imports the auth or API modules (so it cannot call Gmail or see

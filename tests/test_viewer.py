@@ -191,3 +191,142 @@ def test_serve_cli_help_and_bad_port() -> None:
     assert runner.invoke(app, ["serve", "--help"]).exit_code == 0
     assert runner.invoke(app, ["serve", "--port", "0"]).exit_code != 0
     assert runner.invoke(app, ["serve", "--port", "70000"]).exit_code != 0
+
+
+def _indexed_exports(tmp_path: Path, count: int = 150) -> Path:
+    """Reports with distinct instants and alternating brands, indexed."""
+    from datetime import datetime, timedelta, timezone
+
+    from gmail_toolkit import index_db
+    from gmail_toolkit.process_email import EmailData, generate_forensic_markdown
+
+    root = tmp_path / "exports"
+    base = datetime(2026, 7, 1, tzinfo=timezone.utc)
+    for i in range(count):
+        brand = "Example" if i % 2 == 0 else "Other"
+        sender_dir = root / brand / "sender_at_example_com"
+        sender_dir.mkdir(parents=True, exist_ok=True)
+        data: EmailData = {
+            "id": f"idx-{i}",
+            "subject": f"Report {i:03d}",
+            "sender": "Fictional Sender <sender@example.com>",
+            "date": base + timedelta(hours=i),
+            "body_html": "",
+            "body_plain": f"body {i}",
+            "headers": {
+                "subject": f"Report {i:03d}",
+                "from": "Fictional Sender <sender@example.com>",
+                "to": "recipient@example.com",
+            },
+            "raw_json": {},
+        }
+        (sender_dir / f"Report{i:03d}.md").write_text(
+            generate_forensic_markdown(data, brand), encoding="utf-8"
+        )
+    index_db.build_index(root)
+    return root
+
+
+def test_reports_paginated_from_index(tmp_path: Path) -> None:
+    root = _indexed_exports(tmp_path)
+    client = create_app(root).test_client()
+    response = client.get("/reports")
+    assert response.status_code == 200
+    assert b"Page 1 of 2" in response.data
+    assert b"150 report(s)" in response.data
+    # Newest first: Report 149 down to Report 050 on page 1.
+    assert b"Report 149" in response.data
+    assert b"Report 050" in response.data
+    assert b"Report 049" not in response.data
+    assert response.data.count(b"<tr>") == 101  # header + 100 rows
+    response = client.get("/reports", query_string={"page": "2"})
+    assert response.status_code == 200
+    assert b"Page 2 of 2" in response.data
+    assert b"Report 049" in response.data
+    assert b"Report 000" in response.data
+    assert b"Report 050" not in response.data
+    assert response.data.count(b"<tr>") == 51  # header + 50 rows
+
+
+def test_reports_index_filters_and_page_clamping(tmp_path: Path) -> None:
+    root = _indexed_exports(tmp_path)
+    client = create_app(root).test_client()
+    response = client.get("/reports", query_string={"brand": "Example"})
+    assert b"Page 1 of 1" in response.data
+    assert b"75 report(s)" in response.data
+    assert b"Report 148" in response.data
+    assert b"Report 149" not in response.data
+    response = client.get("/reports", query_string={"q": "Report 149"})
+    assert b"Report 149" in response.data
+    assert b"Report 148" not in response.data
+    # Out-of-range and invalid pages clamp instead of rendering empty.
+    response = client.get("/reports", query_string={"page": "99"})
+    assert b"Page 2 of 2" in response.data
+    response = client.get("/reports", query_string={"page": "nonsense"})
+    assert b"Page 1 of 2" in response.data
+
+
+def test_home_counts_from_index(tmp_path: Path) -> None:
+    root = _indexed_exports(tmp_path)
+    client = create_app(root).test_client()
+    response = client.get("/")
+    assert response.status_code == 200
+    assert b"150 report(s)" in response.data
+    assert b"1 sender(s)" in response.data
+    assert b"2 brand(s)" in response.data
+
+
+def test_index_not_created_or_modified(tmp_path: Path, exports_dir: Path) -> None:
+    import hashlib
+
+    # No index: browsing must not create one.
+    client = create_app(exports_dir).test_client()
+    assert client.get("/reports").status_code == 200
+    assert not (exports_dir / "index.db").exists()
+    # With an index: browsing must not modify it.
+    root = _indexed_exports(tmp_path)
+    db = root / "index.db"
+    before = hashlib.sha256(db.read_bytes()).hexdigest()
+    client = create_app(root).test_client()
+    assert client.get("/").status_code == 200
+    assert client.get("/reports").status_code == 200
+    assert client.get("/reports", query_string={"page": "2"}).status_code == 200
+    assert hashlib.sha256(db.read_bytes()).hexdigest() == before
+    assert not (root / "index.db-wal").exists()
+    assert not (root / "index.db-shm").exists()
+
+
+def test_corrupt_or_empty_index_falls_back(tmp_path: Path, exports_dir: Path) -> None:
+    import sqlite3
+
+    (exports_dir / "index.db").write_bytes(b"not a database")
+    client = create_app(exports_dir).test_client()
+    response = client.get("/reports")
+    assert response.status_code == 200
+    assert b"Security alert" in response.data
+    assert b"Weekly newsletter" in response.data
+    # A real database with no messages table also falls back.
+    db = tmp_path / "exports2" / "index.db"
+    db.parent.mkdir(parents=True)
+    sqlite3.connect(db).close()
+    (tmp_path / "exports2" / "Example").mkdir(parents=True)
+    (tmp_path / "exports2" / "Example" / "r.md").write_text(_REPORT_1, encoding="utf-8")
+    client = create_app(tmp_path / "exports2").test_client()
+    response = client.get("/reports")
+    assert response.status_code == 200
+    assert b"Security alert" in response.data
+
+
+def test_index_without_date_utc(tmp_path: Path) -> None:
+    import sqlite3
+
+    root = _indexed_exports(tmp_path)
+    connection = sqlite3.connect(root / "index.db")
+    connection.execute("ALTER TABLE messages DROP COLUMN date_utc")
+    connection.commit()
+    connection.close()
+    client = create_app(root).test_client()
+    response = client.get("/reports")
+    assert response.status_code == 200
+    assert b"Page 1 of 2" in response.data
+    assert b"Report 149" in response.data

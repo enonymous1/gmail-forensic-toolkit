@@ -454,12 +454,15 @@ later HTML part, and unbracketed IPv6.
 brand, sender, subject, and body. `index search <terms>` searches it
 (terms are ANDed; FTS operators in the query are dropped, not
 interpreted), with `--brand`, `--sender`, `--domain`, `--ip`, `--url`,
-`--hash`, and `--limit` filters. `index search --participant
-alice@example.com` finds every message involving that address in any
-role (from, to, cc — Bcc is not in the reports, so it is not in the
-table). `index stats` prints totals and
-breakdowns: by brand, type, and scope, top senders, top domains and
-top IPs with unique counts for both, tracking totals, and the date
+`--hash`, `--tag`, `--participant`, `--label`, and `--limit` filters.
+`index search --participant alice@example.com` finds every message
+involving that address in any role (from, to, cc — Bcc is not in the
+reports, so it is not in the table). `index search --label INBOX`
+finds every message carrying that Gmail label (exact label, ASCII
+case-insensitive, so `inbox` matches `INBOX`). `index stats` prints
+totals and breakdowns: by brand, type, and scope, top senders, top
+domains and top IPs with unique counts for both, tracking totals,
+and the date
 span. `index update` refreshes the database incrementally after
 archiving or importing more reports; with no database yet it is a full
 build.

@@ -11,6 +11,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import re
 import sqlite3
 import time
 from datetime import datetime, timezone
@@ -36,7 +37,11 @@ def _make_report(
     body_html: str = "",
     body_plain: str = "",
     message_id: str,
+    labelids: list[str] | None = None,
 ) -> str:
+    headers = {"subject": subject, "from": sender, "to": "recipient@example.com"}
+    if labelids is not None:
+        headers["labelids"] = labelids
     data: EmailData = {
         "id": message_id,
         "subject": subject,
@@ -44,7 +49,7 @@ def _make_report(
         "date": date,
         "body_html": body_html,
         "body_plain": body_plain,
-        "headers": {"subject": subject, "from": sender, "to": "recipient@example.com"},
+        "headers": headers,
         "raw_json": {},
     }
     return generate_forensic_markdown(data, brand)
@@ -440,3 +445,99 @@ def test_update_rebuilds_v2_database(tmp_path: Path, exports_dir: Path) -> None:
     columns = [row[1] for row in connection.execute("PRAGMA table_info(messages)")]
     assert "attachment_paths" in columns
     connection.close()
+
+
+def _labelled_exports(tmp_path: Path) -> Path:
+    """Four reports: INBOX+IMPORTANT, Work, Homework, and unlabelled."""
+    root = tmp_path / "exports"
+    sender_dir = ensure_directory(root / "Example" / "sender_at_example_com")
+    specs = (
+        (
+            "2026-07-21_1000_Inbox.md",
+            "Inbox message",
+            "alpha",
+            "lbl-1",
+            ["INBOX", "IMPORTANT"],
+        ),
+        ("2026-07-22_0900_Work.md", "Work message", "beta", "lbl-2", ["Work"]),
+        (
+            "2026-07-23_0900_Homework.md",
+            "Homework message",
+            "gamma",
+            "lbl-3",
+            ["Homework"],
+        ),
+        ("2026-07-24_0900_Unlabelled.md", "Unlabelled message", "delta", "lbl-4", None),
+    )
+    for filename, subject, body, message_id, labelids in specs:
+        (sender_dir / filename).write_text(
+            _make_report(
+                sender="Fictional Sender <sender@example.com>",
+                subject=subject,
+                date=datetime(2026, 7, 21, 10, 0, tzinfo=timezone.utc),
+                brand="Example",
+                body_plain=body,
+                message_id=message_id,
+                labelids=labelids,
+            ),
+            encoding="utf-8",
+        )
+    index_db.build_index(root)
+    return root
+
+
+def test_search_by_label(tmp_path: Path) -> None:
+    root = _labelled_exports(tmp_path)
+    db = root / "index.db"
+    # Exact label, filter-only pivot.
+    assert [r["subject"] for r in index_db.search_index(db, label="INBOX")] == [
+        "Inbox message"
+    ]
+    # ASCII case-insensitive: lowercase matches the stored "INBOX".
+    assert [r["subject"] for r in index_db.search_index(db, label="inbox")] == [
+        "Inbox message"
+    ]
+    # Exact, not substring: "Work" does not match "Homework".
+    assert [r["subject"] for r in index_db.search_index(db, label="Work")] == [
+        "Work message"
+    ]
+    assert index_db.search_index(db, label="Home") == []
+    assert index_db.search_index(db, label="NoSuchLabel") == []
+    # Combined with search terms (the FTS path) and with another filter.
+    assert [
+        r["subject"] for r in index_db.search_index(db, "alpha", label="INBOX")
+    ] == ["Inbox message"]
+    assert index_db.search_index(db, "beta", label="INBOX") == []
+    assert [
+        r["subject"] for r in index_db.search_index(db, label="INBOX", brand="Example")
+    ] == ["Inbox message"]
+    assert index_db.search_index(db, label="INBOX", brand="Other") == []
+
+
+def test_search_label_cli(tmp_path: Path) -> None:
+    root = _labelled_exports(tmp_path)
+    result = runner.invoke(
+        app, ["index", "search", "--exports-dir", str(root), "--label", "inbox"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "Inbox message" in result.output
+    assert "Work message" not in result.output
+    result = runner.invoke(
+        app,
+        ["index", "search", "--exports-dir", str(root), "--label", "NoSuchLabel"],
+    )
+    assert result.exit_code == 0, result.output
+    assert "No matches." in result.output
+
+
+def test_search_label_flag_in_help() -> None:
+    result = runner.invoke(app, ["index", "search", "--help"])
+    assert result.exit_code == 0, result.output
+    assert "--label" in _strip_ansi(result.output)
+
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _strip_ansi(text: str) -> str:
+    return _ANSI_RE.sub("", text)

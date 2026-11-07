@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.19.0 — 2026-11-07
+
+### Added
+
+- `index search --label <name>`: only messages carrying that Gmail
+  label. An exact label (so `Work` does not match `Homework`) and
+  ASCII case-insensitive (so `inbox` matches `INBOX`). Like the
+  indicator, tag, and participant filters, it works on its own with
+  no search terms — every message carrying the label, most recent
+  first — and combines with search terms and the other filters. The
+  label comes from each report's `Labels` frontmatter, already
+  stored in the index; no re-import or rebuild of the reports is
+  needed (a plain `index build`/`index update` over the existing
+  reports is enough).
+
 ## 2.18.1 — 2026-11-07
 
 ### Fixed

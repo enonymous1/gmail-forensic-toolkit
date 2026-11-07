@@ -122,6 +122,11 @@ def search(
         "--participant",
         help="Only messages involving this address (any role: from, to, cc).",
     ),
+    label: str | None = typer.Option(
+        None,
+        "--label",
+        help="Only messages carrying this Gmail label (exact label, case-insensitive).",
+    ),
     limit: int = typer.Option(
         20,
         "--limit",
@@ -131,10 +136,11 @@ def search(
 ) -> None:
     """Full-text search over indexed reports, best matches first.
 
-    With no search terms, the indicator, tag, and participant filters
-    pivot on their own: every message linking to a domain, carrying an
-    IP, holding an attachment hash, carrying a tag, or involving a
-    participant, most recent first.
+    With no search terms, the indicator, tag, participant, and label
+    filters pivot on their own: every message linking to a domain,
+    carrying an IP, holding an attachment hash, carrying a tag,
+    involving a participant, or carrying a Gmail label, most recent
+    first.
     """
     db_path = _resolve_db(exports_dir, db)
     try:
@@ -149,6 +155,7 @@ def search(
             sha=sha,
             tag=tag,
             participant=participant,
+            label=label,
             limit=limit,
         )
     except (FileNotFoundError, sqlite3.OperationalError) as exc:

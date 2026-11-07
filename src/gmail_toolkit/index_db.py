@@ -623,6 +623,7 @@ def search_index(
     sha: str | None = None,
     tag: str | None = None,
     participant: str | None = None,
+    label: str | None = None,
     limit: int = 20,
 ) -> list[dict[str, Any]]:
     """FTS5 search over brand/sender/subject/body, best matches first.
@@ -635,6 +636,11 @@ def search_index(
     sidecar tags database (``tags.db`` next to this index); with no
     tags database, no message can match. ``participant`` matches
     messages involving that bare address in any role (from, to, cc).
+    ``label`` matches messages carrying that Gmail label (the
+    ``Labels`` frontmatter, stored as a JSON list): an exact label,
+    so ``Work`` does not match ``Homework`` — and ASCII
+    case-insensitive, so ``inbox`` matches ``INBOX``. Like the
+    indicator filters, it can be used on its own to pivot.
     Without search terms or any filter, no rows match. Filter-only
     searches order by the message instant (``date_utc``), most recent
     first, unknown dates last — not by wall-clock string, so
@@ -692,6 +698,12 @@ def search_index(
             "m.report_path IN (SELECT report_path FROM participants WHERE address = ?)",
             participant.strip().lower(),
         )
+    if label and label.strip():
+        # Labels are stored as a JSON list; the quoted-LIKE match is
+        # an exact value, so "Work" does not match "Homework". LIKE
+        # is ASCII case-insensitive, so "inbox" matches "INBOX".
+        condition, value = _json_value_condition("labels", label.strip())
+        _add(condition, value)
 
     columns = (
         "SELECT m.report_path, m.message_id, m.brand, m.sender, m.subject,"

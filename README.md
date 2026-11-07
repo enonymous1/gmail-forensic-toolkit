@@ -447,7 +447,10 @@ later HTML part, and unbracketed IPv6.
 brand, sender, subject, and body. `index search <terms>` searches it
 (terms are ANDed; FTS operators in the query are dropped, not
 interpreted), with `--brand`, `--sender`, `--domain`, `--ip`, `--url`,
-`--hash`, and `--limit` filters. `index stats` prints totals and
+`--hash`, and `--limit` filters. `index search --participant
+alice@example.com` finds every message involving that address in any
+role (from, to, cc — Bcc is not in the reports, so it is not in the
+table). `index stats` prints totals and
 breakdowns: by brand, type, and scope, top senders, top domains and
 top IPs with unique counts for both, tracking totals, and the date
 span. `index update` refreshes the database incrementally after
@@ -472,6 +475,10 @@ now lives on each message row, though search does not filter by label
 yet. Version 4 adds `eml_path`, `eml_sha256`, and `eml_bytes` for
 saved raw messages (see below). Version 5 adds `urls`, `domains`,
 `ips`, and `attachment_sha256` for structured indicators (see above).
+Version 6 adds a `participants` table (bare address + role per
+message, from/to/cc only) and a `date_utc` epoch column, so
+filter-only searches order by true instant instead of wall-clock
+string.
 The viewer is not wired to the index yet; that is a later step,
 not part of this release.
 

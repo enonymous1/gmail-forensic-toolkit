@@ -10,7 +10,7 @@ import pytest
 from dateutil.parser import UnknownTimezoneWarning
 
 from gmail_toolkit.cli import mbox as mbox_module
-from gmail_toolkit.dates import parse_date_header
+from gmail_toolkit.dates import parse_date_header, wallclock_to_epoch
 from gmail_toolkit.forensics.headers import get_sender_timezone
 from gmail_toolkit.mbox_parser import parse_message
 
@@ -109,3 +109,22 @@ def test_preview_pdt_date_is_aware_without_warning(tmp_path: Path) -> None:
     assert data["without_date"] == 0
     assert data["date_min"] == datetime(2026, 7, 21, 17, 0, tzinfo=timezone.utc)
     assert data["date_max"] == datetime(2026, 7, 21, 17, 0, tzinfo=timezone.utc)
+
+
+def _epoch(year: int, month: int, day: int, hour: int, minute: int = 0) -> int:
+    return int(
+        datetime(year, month, day, hour, minute, tzinfo=timezone.utc).timestamp()
+    )
+
+
+def test_wallclock_to_epoch() -> None:
+    assert wallclock_to_epoch("2026-07-21 10:00:00", "EDT") == _epoch(2026, 7, 21, 14)
+    assert wallclock_to_epoch("2026-07-21 10:00:00", "-0400") == _epoch(2026, 7, 21, 14)
+    assert wallclock_to_epoch("2026-07-21 10:00:00", "+0530") == _epoch(
+        2026, 7, 21, 4, 30
+    )
+    assert wallclock_to_epoch("2026-07-21 10:00:00", "UTC") == _epoch(2026, 7, 21, 10)
+    assert wallclock_to_epoch("Unknown", "EDT") is None
+    assert wallclock_to_epoch("2026-07-21 10:00:00", "BST") is None
+    assert wallclock_to_epoch("2026-07-21 10:00:00", "") is None
+    assert wallclock_to_epoch("not a date", "EDT") is None

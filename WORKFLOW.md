@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.16.0. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.17.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -118,7 +118,9 @@ threading and authentication headers, attachment info, the `.eml`
 catalog, and the structured indicators — searchable with FTS5, and
 pivotable by indicator: `index search --domain evil.example.org`,
 `--ip 203.0.113.7`, `--url <exact URL>`, or `--hash <SHA-256 or
-prefix>`, with no search terms needed. Tag reports as you review
+prefix>`, with no search terms needed, and `index search
+--participant alice@example.com` finds every message involving that
+address in any role. Tag reports as you review
 them — `tags add <report> Relevant` — in the sidecar `exports/tags.db`
 (never in the index, so a rebuild cannot wipe a tag); `tags list`
 shows every tag with its count, and `index search --tag Relevant`

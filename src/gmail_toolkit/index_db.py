@@ -13,7 +13,7 @@ this database at archive/import time — there is exactly one writer
 (the index commands) and one reader direction (files -> database) —
 so the two can never disagree the way two writers can.
 
-Schema (version 5):
+Schema (version 6):
 - ``messages``: one row per ``*.md`` report, keyed by report path.
   Frontmatter fields plus tracking counts from the report's INFO
   block, plus the manifest columns (``mtime``, ``size``). Version 2
@@ -25,9 +25,18 @@ Schema (version 5):
   ``eml_bytes``: where the saved raw ``.eml`` lives, its hash from
   frontmatter, and its size from disk. Version 5 adds ``urls``,
   ``domains``, ``ips``, and ``attachment_sha256``: the structured
-  indicators the import extracts (JSON lists from frontmatter). A
+  indicators the import extracts (JSON lists from frontmatter).
+  Version 6 adds ``date_utc``: the Unix epoch of the frontmatter
+  wall-clock date in its timezone, for correct cross-timezone
+  ordering (NULL when the date is unknown or the zone is). A
   database from an older schema is detected as a
   mismatch and fully rebuilt on update.
+- ``participants``: one row per (message, bare address, role) —
+  from/to/cc parsed from the report's formatted sender and
+  recipient strings. Bcc is not in the report at all, so it is not
+  here either. Rebuilt with the message row; the table exists so
+  "every message involving X, in any role" is one indexed lookup
+  instead of three LIKEs.
 - ``messages_fts``: FTS5 over brand, sender, subject, and body, with
   the report path as an UNINDEXED column to join back to ``messages``.
   The new structured columns are not FTS terms; they are for exact
@@ -48,14 +57,16 @@ import json
 import re
 import sqlite3
 from collections import Counter
+from email.utils import getaddresses
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from .dates import wallclock_to_epoch
 from .paths import iter_report_paths
 
-SCHEMA_VERSION = "5"
+SCHEMA_VERSION = "6"
 
 _TRACKING_RE = re.compile(r"Pixels:\s*(\d+),\s*Links:\s*(\d+)")
 
@@ -89,6 +100,7 @@ def _create_schema(connection: sqlite3.Connection) -> None:
             sender TEXT NOT NULL DEFAULT '',
             subject TEXT NOT NULL DEFAULT '',
             date TEXT NOT NULL DEFAULT 'Unknown',
+            date_utc INTEGER,
             type TEXT NOT NULL DEFAULT '',
             scope TEXT NOT NULL DEFAULT '',
             timezone TEXT NOT NULL DEFAULT '',
@@ -118,6 +130,16 @@ def _create_schema(connection: sqlite3.Connection) -> None:
         CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
             brand, sender, subject, body, report_path UNINDEXED
         );
+        CREATE TABLE IF NOT EXISTS participants (
+            report_path TEXT NOT NULL,
+            address TEXT NOT NULL,
+            role TEXT NOT NULL,
+            PRIMARY KEY (report_path, address, role)
+        );
+        CREATE INDEX IF NOT EXISTS idx_participants_address
+            ON participants (address);
+        CREATE INDEX IF NOT EXISTS idx_participants_report
+            ON participants (report_path);
         CREATE TABLE IF NOT EXISTS labels (
             id TEXT PRIMARY KEY,
             name TEXT NOT NULL DEFAULT '',
@@ -238,6 +260,7 @@ def _parse_report_file(path: Path, root: Path) -> tuple[dict[str, Any], str]:
         "sender": _text("Sender"),
         "subject": _text("Subject"),
         "date": _text("Date", "Unknown"),
+        "date_utc": wallclock_to_epoch(_text("Date", "Unknown"), _text("Timezone")),
         "type": _text("Type"),
         "scope": _text("Scope"),
         "timezone": _text("Timezone"),
@@ -267,10 +290,35 @@ def _parse_report_file(path: Path, root: Path) -> tuple[dict[str, Any], str]:
     return row, body
 
 
+def _participants_for_row(row: dict[str, Any]) -> list[tuple[str, str, str]]:
+    """(report_path, bare address, role) for a message row.
+
+    Bare addresses parsed from the formatted From/To/Cc strings the
+    report carries, lowercased, one row per (address, role). Bcc is
+    not in the report at all — the generator does not emit it — so
+    participants cover from/to/cc only.
+    """
+    found: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for field, role in (
+        ("sender", "from"),
+        ("recipients_to", "to"),
+        ("recipients_cc", "cc"),
+    ):
+        for _name, address in getaddresses([row.get(field, "") or ""]):
+            address = address.strip().lower()
+            if "@" not in address or (address, role) in seen:
+                continue
+            seen.add((address, role))
+            found.append((row["report_path"], address, role))
+    return found
+
+
 def _write_message(
     connection: sqlite3.Connection, row: dict[str, Any], body: str
 ) -> None:
-    """Insert (or re-insert) one message row and its FTS row."""
+    """Insert (or re-insert) one message row, its FTS row, and its
+    participants."""
     connection.execute(
         "DELETE FROM messages WHERE report_path = ?", (row["report_path"],)
     )
@@ -278,10 +326,13 @@ def _write_message(
         "DELETE FROM messages_fts WHERE report_path = ?", (row["report_path"],)
     )
     connection.execute(
+        "DELETE FROM participants WHERE report_path = ?", (row["report_path"],)
+    )
+    connection.execute(
         """
         INSERT INTO messages (
-            report_path, message_id, brand, sender, subject, date, type,
-            scope, timezone, tracking_pixels, tracking_links,
+            report_path, message_id, brand, sender, subject, date, date_utc,
+            type, scope, timezone, tracking_pixels, tracking_links,
             recipients_to, recipients_cc, labels, attachment_count,
             attachment_names, attachment_paths, eml_path, eml_sha256,
             eml_bytes, source_file, in_reply_to,
@@ -289,10 +340,10 @@ def _write_message(
             urls, domains, ips, attachment_sha256, mtime, size
         ) VALUES (
             :report_path, :message_id, :brand, :sender, :subject, :date,
-            :type, :scope, :timezone, :tracking_pixels, :tracking_links,
-            :recipients_to, :recipients_cc, :labels, :attachment_count,
-            :attachment_names, :attachment_paths, :eml_path, :eml_sha256,
-            :eml_bytes, :source_file, :in_reply_to,
+            :date_utc, :type, :scope, :timezone, :tracking_pixels,
+            :tracking_links, :recipients_to, :recipients_cc, :labels,
+            :attachment_count, :attachment_names, :attachment_paths,
+            :eml_path, :eml_sha256, :eml_bytes, :source_file, :in_reply_to,
             :references_header, :reply_to, :auth_results,
             :urls, :domains, :ips, :attachment_sha256, :mtime, :size
         )
@@ -303,6 +354,10 @@ def _write_message(
         "INSERT INTO messages_fts (brand, sender, subject, body, report_path)"
         " VALUES (?, ?, ?, ?, ?)",
         (row["brand"], row["sender"], row["subject"], body, row["report_path"]),
+    )
+    connection.executemany(
+        "INSERT INTO participants (report_path, address, role) VALUES (?, ?, ?)",
+        _participants_for_row(row),
     )
 
 
@@ -412,7 +467,14 @@ def build_index(
     db = Path(db_path) if db_path is not None else default_db_path(root)
     connection = _connect(db)
     try:
-        for table in ("messages", "messages_fts", "labels", "events", "meta"):
+        for table in (
+            "messages",
+            "messages_fts",
+            "participants",
+            "labels",
+            "events",
+            "meta",
+        ):
             connection.execute(f"DROP TABLE IF EXISTS {table}")
         _create_schema(connection)
         messages = 0
@@ -471,6 +533,10 @@ def update_index(
                 )
                 connection.execute(
                     "DELETE FROM messages_fts WHERE report_path = ?",
+                    (report_path,),
+                )
+                connection.execute(
+                    "DELETE FROM participants WHERE report_path = ?",
                     (report_path,),
                 )
                 removed += 1
@@ -556,6 +622,7 @@ def search_index(
     url: str | None = None,
     sha: str | None = None,
     tag: str | None = None,
+    participant: str | None = None,
     limit: int = 20,
 ) -> list[dict[str, Any]]:
     """FTS5 search over brand/sender/subject/body, best matches first.
@@ -566,8 +633,12 @@ def search_index(
     an exact URL, or holding an attachment hash. ``sha`` also matches
     a hash prefix. ``tag`` matches messages carrying that tag in the
     sidecar tags database (``tags.db`` next to this index); with no
-    tags database, no message can match. Without search terms or any
-    filter, no rows match.
+    tags database, no message can match. ``participant`` matches
+    messages involving that bare address in any role (from, to, cc).
+    Without search terms or any filter, no rows match. Filter-only
+    searches order by the message instant (``date_utc``), most recent
+    first, unknown dates last — not by wall-clock string, so
+    cross-timezone ordering is correct.
     """
     db = _require_db(Path(db_path))
     fts = _fts_query(query) if query else None
@@ -614,6 +685,13 @@ def search_index(
             "m.report_path IN (SELECT report_path FROM tags.annotations WHERE tag = ?)",
             tag_param,
         )
+    if participant:
+        # Addresses are lowercased at index time, so the lookup is
+        # case-insensitive. Any role: from, to, or cc.
+        _add(
+            "m.report_path IN (SELECT report_path FROM participants WHERE address = ?)",
+            participant.strip().lower(),
+        )
 
     columns = (
         "SELECT m.report_path, m.message_id, m.brand, m.sender, m.subject,"
@@ -642,8 +720,9 @@ def search_index(
             columns
             + " NULL AS snippet FROM messages m WHERE "
             + " AND ".join(conditions)
-            + " ORDER BY CASE WHEN m.date = 'Unknown' THEN 1 ELSE 0 END,"
-            " m.date DESC LIMIT ?"
+            # date_utc is the instant; NULLs sort last in DESC, so
+            # unknown dates land after every dated message.
+            + " ORDER BY m.date_utc DESC LIMIT ?"
         )
         return [dict(row) for row in connection.execute(sql, [*params, limit])]
     finally:

@@ -241,7 +241,7 @@ def test_index_schema_v5_indicator_columns(tmp_path: Path, ind_mbox: Path) -> No
     version = connection.execute(
         "SELECT value FROM meta WHERE key = 'schema_version'"
     ).fetchone()[0]
-    assert version == "5"
+    assert version == "6"
     columns = [row[1] for row in connection.execute("PRAGMA table_info(messages)")]
     for column in ("urls", "domains", "ips", "attachment_sha256"):
         assert column in columns
@@ -337,7 +337,7 @@ def test_update_rebuilds_v4_database(tmp_path: Path) -> None:
     version = connection.execute(
         "SELECT value FROM meta WHERE key = 'schema_version'"
     ).fetchone()[0]
-    assert version == "5"
+    assert version == "6"
     columns = [row[1] for row in connection.execute("PRAGMA table_info(messages)")]
     for column in ("urls", "domains", "ips", "attachment_sha256"):
         assert column in columns

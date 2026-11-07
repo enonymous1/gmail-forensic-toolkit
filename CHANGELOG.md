@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.17.0 — 2026-11-06
+
+### Added
+
+- Participants table and a UTC instant column (index schema v6). A
+  new `participants` table holds one row per (message, bare address,
+  role) — from/to/cc parsed from the report's formatted sender and
+  recipient strings, lowercased — so "every message involving X, in
+  any role" is one indexed lookup instead of three LIKEs.
+  `index search` gains `--participant` (exact bare address, any
+  role, case-insensitive). Bcc is not in the report at all, so it is
+  not in the table either. A new `date_utc` column holds the Unix
+  epoch of the frontmatter wall-clock date in its timezone (zone
+  name, numeric offset, or UTC; NULL when the date is unknown or the
+  zone is ambiguous), and filter-only searches now order by that
+  instant, most recent first, unknown dates last — so cross-timezone
+  ordering is correct where wall-clock strings disagreed. A database
+  from an older schema is fully rebuilt on the next update. Not
+  covered: participant stats in `index stats`, a `--participant-role`
+  filter, and tags in the viewer / tag stats / bulk tagging (still
+  held).
+
 ## 2.16.0 — 2026-11-06
 
 ### Added

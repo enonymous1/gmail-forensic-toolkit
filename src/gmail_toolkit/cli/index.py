@@ -117,6 +117,11 @@ def search(
     tag: str | None = typer.Option(
         None, "--tag", help="Only messages carrying this tag."
     ),
+    participant: str | None = typer.Option(
+        None,
+        "--participant",
+        help="Only messages involving this address (any role: from, to, cc).",
+    ),
     limit: int = typer.Option(
         20,
         "--limit",
@@ -126,9 +131,10 @@ def search(
 ) -> None:
     """Full-text search over indexed reports, best matches first.
 
-    With no search terms, the indicator and tag filters pivot on their
-    own: every message linking to a domain, carrying an IP, holding an
-    attachment hash, or carrying a tag, most recent first.
+    With no search terms, the indicator, tag, and participant filters
+    pivot on their own: every message linking to a domain, carrying an
+    IP, holding an attachment hash, carrying a tag, or involving a
+    participant, most recent first.
     """
     db_path = _resolve_db(exports_dir, db)
     try:
@@ -142,6 +148,7 @@ def search(
             url=url,
             sha=sha,
             tag=tag,
+            participant=participant,
             limit=limit,
         )
     except (FileNotFoundError, sqlite3.OperationalError) as exc:

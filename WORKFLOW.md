@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.17.0. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.18.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -170,6 +170,13 @@ terminal. A failing entry is recorded and skipped, never fatal to
 the rest of the plan. Re-running apply is safe: already-moved
 messages no longer match `in:inbox`, so they are found zero times.
 Check the result with `gmail-toolkit labels inventory`.
+
+For a large Takeout, `gmail-toolkit mbox import <file.mbox>
+--parallel 4` imports it in four processes (measured 1.8x on 4 cores
+for an HTML-heavy import); a failed run leaves the chunks for a retry
+with `--resume`. Note the parallel mode needs a single loose .mbox
+file, not a directory or a Takeout .zip, and it needs roughly one more
+copy of the file free beside the source while it runs.
 
 ## What lives where
 

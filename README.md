@@ -237,7 +237,14 @@ malformed message is counted and skipped, never fatal. Attachment
 bytes are never extracted; only filename, type, and size are recorded
 in the report. No `SourceFiles/` cache is written: the `.mbox` file
 itself is the source of truth, so re-importing is the rebuild path and
-`restore rebuild` does not apply to mbox imports.
+`restore rebuild` does not apply to mbox imports. For a large archive,
+`gmail-toolkit mbox import archive.mbox --parallel 4` splits the file
+at message boundaries and imports the chunks in four processes, then
+merges the reports (measured 1.8x on 4 cores for an HTML-heavy import;
+the split and merge are sequential, so it is less than the worker
+count). A failed parallel run leaves the chunks for a retry with
+`--resume`; the combined counts are per-chunk sums, and the summary
+also prints the merged unique report count.
 
 Before committing to a large Takeout, scope it first; both commands
 write nothing, not even the exports directory:

@@ -1,5 +1,35 @@
 # Changelog
 
+## 2.18.0 — 2026-11-06
+
+### Added
+
+- Parallel import: `mbox import <file.mbox> --parallel N` splits one
+  large .mbox into N chunks at message boundaries (`<stem>
+  .parallel-chunks/partN.mbox` beside the source, with a manifest),
+  imports them in N worker processes (the ordinary import path,
+  unchanged, per chunk), then merges the reports into the exports
+  dir and deletes the chunks and per-chunk exports. The import is
+  CPU-bound, so threads do not help and processes do: measured 1.8x
+  on 4 cores for an HTML-heavy import on this box (1m58s vs 3m33s
+  single-threaded), with byte-identical output (10,000 files
+  SHA-256-verified). The gain is less than the worker count — the
+  split and merge are sequential and the workers share the disk.
+  Chunks are reused on a resumed run when the manifest matches the
+  source (re-split when it changed); each worker gets its own
+  checkpoint (the chunk's resolved path, as the CLI passes for a
+  loose file), so `--resume` picks up each chunk where it left off,
+  and a failed run leaves the chunks for a retry. The combined counts
+  are per-chunk sums plus a merged unique report count (cross-chunk
+  duplicates are imported once per chunk they appear in, so
+  `imported` can slightly exceed it). Per-chunk journals are
+  concatenated into `--log` in chunk order, plus one combined
+  summary. Refused: `--parallel` with `--limit` or `--dry-run`, fewer
+  than 2 workers, and a directory or Takeout .zip source (it needs a
+  single loose .mbox). When no worker pool can be created, the chunks
+  import sequentially in-process instead. The standalone
+  `split-mbox.py` script is superseded by this mode.
+
 ## 2.17.0 — 2026-11-06
 
 ### Added

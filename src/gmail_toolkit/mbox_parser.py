@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import mailbox
 import re
+import warnings
 from collections.abc import Generator
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -32,7 +33,7 @@ from email.utils import getaddresses
 from pathlib import Path
 from typing import Any
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
 
 from .dates import parse_date_header
 
@@ -149,7 +150,13 @@ def sanitize_html(html: str) -> str:
     to Markdown and never emits raw HTML, but a report must not carry
     active content in the first place.
     """
-    soup = BeautifulSoup(html, "html.parser")
+    # Mail HTML is often an XML document (an Atom feed, an automated
+    # XML payload) carried as the HTML part. The HTML parser handles
+    # it; the warning is noise — and on a multi-gigabyte import it
+    # floods the console, three times per message.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", XMLParsedAsHTMLWarning)
+        soup = BeautifulSoup(html, "html.parser")
     for tag in soup(
         [
             "script",

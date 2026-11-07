@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import warnings
 from datetime import datetime, timezone
 from email import message_from_string
 from pathlib import Path
@@ -633,3 +634,31 @@ def test_preview_attachment_totals(tmp_path: Path, mbox_file: Path) -> None:
     data = mbox_module.preview_mbox(mbox_file, tmp_path / "exports")
     assert data["attachment_files"] == 1
     assert data["attachment_bytes"] == 9
+
+
+def test_xml_document_as_html_part_does_not_warn() -> None:
+    """An XML document carried as the HTML part (an Atom feed, an
+    automated XML payload) must not flood the console: the HTML
+    parser handles it, and the warning is noise — three times per
+    message, once per BeautifulSoup call site."""
+    from bs4 import XMLParsedAsHTMLWarning
+
+    from gmail_toolkit.forensics.scanners import detect_tracking
+    from gmail_toolkit.mbox_parser import sanitize_html
+    from gmail_toolkit.process_email import convert_html_to_markdown
+
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<feed xmlns="http://www.w3.org/2005/Atom"><title>Feed</title>'
+        "<entry><title>Item</title>"
+        '<link href="https://example.com/x"/></entry></feed>'
+    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        sanitized = sanitize_html(xml)
+        tracking = detect_tracking(xml)
+        markdown = convert_html_to_markdown(xml)
+    assert isinstance(sanitized, str)
+    assert isinstance(tracking, tuple) and len(tracking) == 2
+    assert isinstance(markdown, str)
+    assert not [w for w in caught if issubclass(w.category, XMLParsedAsHTMLWarning)]

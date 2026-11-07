@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import re
+import warnings
 from urllib.parse import urlparse
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
 
 _REDIRECT_MARKERS = (
     "click.",
@@ -61,7 +62,11 @@ def detect_tracking(html_content: str) -> tuple[int, int]:
     if not html_content:
         return 0, 0
 
-    soup = BeautifulSoup(html_content, "html.parser")
+    # See sanitize_html: mail HTML is often an XML document, and the
+    # warning is noise.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", XMLParsedAsHTMLWarning)
+        soup = BeautifulSoup(html_content, "html.parser")
 
     pixels = sum(1 for img in soup.find_all("img") if _is_tracking_pixel(img))
 

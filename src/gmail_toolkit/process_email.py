@@ -13,6 +13,7 @@ import base64
 import binascii
 import json
 import logging
+import warnings
 from collections import deque
 from collections.abc import Mapping
 from datetime import datetime
@@ -20,7 +21,7 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 import yaml
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
 from markdownify import markdownify
 
 from . import __version__
@@ -169,7 +170,11 @@ def convert_html_to_markdown(html_content: str) -> str:
     if not html_content:
         return ""
     try:
-        converted = markdownify(html_content, heading_style="ATX")
+        # markdownify parses with BeautifulSoup internally, so the
+        # same XML-document warning fires here; see sanitize_html.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", XMLParsedAsHTMLWarning)
+            converted = markdownify(html_content, heading_style="ATX")
     except Exception:
         # The fallback to plain text is deliberate (a report must never
         # contain raw HTML), but swallowing the error silently hid real

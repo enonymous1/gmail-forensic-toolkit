@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.18.1 — 2026-11-07
+
+### Fixed
+
+- Silence BeautifulSoup's `XMLParsedAsHTMLWarning` at the three
+  places the toolkit parses mail HTML (sanitizer, tracking scanner,
+  markdownify conversion). Some messages carry an XML document (an
+  Atom feed, an automated XML payload) as their HTML part; the HTML
+  parser handles it fine, but the warning fired three times per such
+  message and flooded the console on a multi-gigabyte import. The
+  suppression is scoped (`catch_warnings` around each call), not a
+  global filter. No behaviour change: the content is parsed exactly
+  as before.
+
 ## 2.18.0 — 2026-11-06
 
 ### Added

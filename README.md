@@ -451,7 +451,11 @@ later HTML part, and unbracketed IPv6.
 
 `gmail-toolkit index build` scans `exports/` into a SQLite database at
 `exports/index.db` (override with `--db`), with an FTS5 table over
-brand, sender, subject, and body. `index search <terms>` searches it
+brand, sender, subject, and body. A build reports progress to stderr —
+the total up front, then every 1,000 reports with a percentage — so a
+long build never sits silent; `index update` reports the same way over
+the reports it actually has to re-parse, and `--quiet` suppresses it
+on both. `index search <terms>` searches it
 (terms are ANDed; FTS operators in the query are dropped, not
 interpreted), with `--brand`, `--sender`, `--domain`, `--ip`, `--url`,
 `--hash`, `--tag`, `--participant`, `--label`, and `--limit` filters.

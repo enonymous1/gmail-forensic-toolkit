@@ -1,17 +1,16 @@
 """Build and query a SQLite search index over ``exports/``.
 
-Phase 1 of the index: CLI only. The viewer is deliberately not wired
-to it yet — the file-based viewer keeps working untouched, and the
-index proves its value standalone first.
-
 The index is a derived cache, not a store (see ``index_db``): rebuild
 it any time with ``index build``, refresh it incrementally with
-``index update`` after archiving or importing more reports.
+``index update`` after archiving or importing more reports. The
+viewer reads it when it exists, so a build is what makes the viewer
+fast on a large library.
 """
 
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 
 import typer
@@ -37,6 +36,25 @@ def _handle_db_error(exc: Exception) -> None:
     raise typer.Exit(code=1)
 
 
+def _make_index_progress(verb: str) -> Callable[[int, int], None]:
+    """A progress reporter for ``index build`` / ``index update``.
+
+    The first call (done == 0) prints the scale immediately, so a
+    long run never sits silent; later calls print the count, the
+    total, and a percentage. All of it goes to stderr, so stdout
+    stays clean for the summary line.
+    """
+
+    def _report(done: int, total: int) -> None:
+        if done == 0:
+            typer.echo(f"{verb} {total:,} report(s)...", err=True)
+        else:
+            pct = done / total * 100 if total else 100
+            typer.echo(f"  ... {done:,} / {total:,} ({pct:.0f}%)", err=True)
+
+    return _report
+
+
 @app.command()
 def build(
     exports_dir: Path = typer.Option(
@@ -45,11 +63,18 @@ def build(
     db: Path | None = typer.Option(
         None, "--db", help="Index path (default: <exports-dir>/index.db)."
     ),
+    quiet: bool = typer.Option(
+        False, "--quiet", help="Suppress progress output (the summary still prints)."
+    ),
 ) -> None:
     """Full rebuild of the index from all of ``exports/``."""
     db_path = _resolve_db(exports_dir, db)
     try:
-        counts = build_index(exports_dir, db_path)
+        counts = build_index(
+            exports_dir,
+            db_path,
+            progress=None if quiet else _make_index_progress("Indexing"),
+        )
     except (FileNotFoundError, sqlite3.OperationalError) as exc:
         _handle_db_error(exc)
         return
@@ -67,6 +92,9 @@ def update(
     db: Path | None = typer.Option(
         None, "--db", help="Index path (default: <exports-dir>/index.db)."
     ),
+    quiet: bool = typer.Option(
+        False, "--quiet", help="Suppress progress output (the summary still prints)."
+    ),
 ) -> None:
     """Incremental update: re-parse only new, changed, or gone reports.
 
@@ -74,7 +102,11 @@ def update(
     """
     db_path = _resolve_db(exports_dir, db)
     try:
-        counts = update_index(exports_dir, db_path)
+        counts = update_index(
+            exports_dir,
+            db_path,
+            progress=None if quiet else _make_index_progress("Updating"),
+        )
     except (FileNotFoundError, sqlite3.OperationalError) as exc:
         _handle_db_error(exc)
         return

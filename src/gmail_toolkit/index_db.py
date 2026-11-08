@@ -57,6 +57,7 @@ import json
 import re
 import sqlite3
 from collections import Counter
+from collections.abc import Callable
 from email.utils import getaddresses
 from pathlib import Path
 from typing import Any
@@ -67,6 +68,10 @@ from .dates import wallclock_to_epoch
 from .paths import iter_report_paths
 
 SCHEMA_VERSION = "6"
+
+# Progress is reported every this many parsed reports, matching the
+# mbox import's cadence. The callback gets (done, total).
+_PROGRESS_EVERY = 1000
 
 _TRACKING_RE = re.compile(r"Pixels:\s*(\d+),\s*Links:\s*(\d+)")
 
@@ -460,9 +465,17 @@ def _require_exports_dir(exports_dir: Path | str) -> Path:
 
 
 def build_index(
-    exports_dir: Path | str, db_path: Path | str | None = None
+    exports_dir: Path | str,
+    db_path: Path | str | None = None,
+    *,
+    progress: Callable[[int, int], None] | None = None,
 ) -> dict[str, int]:
-    """Full rebuild: drop every table and re-index all of ``exports/``."""
+    """Full rebuild: drop every table and re-index all of ``exports/``.
+
+    ``progress``, when given, is called with ``(done, total)`` once
+    up front (so the caller can show the scale immediately) and then
+    every 1,000 parsed reports.
+    """
     root = _require_exports_dir(exports_dir)
     db = Path(db_path) if db_path is not None else default_db_path(root)
     connection = _connect(db)
@@ -477,11 +490,19 @@ def build_index(
         ):
             connection.execute(f"DROP TABLE IF EXISTS {table}")
         _create_schema(connection)
+        # Materialised once: the total is what makes the progress
+        # meaningful (a count alone does not say how far along it is).
+        paths = list(iter_report_paths(root))
+        total = len(paths)
+        if progress is not None:
+            progress(0, total)
         messages = 0
-        for path in iter_report_paths(root):
+        for path in paths:
             row, body = _parse_report_file(path, root)
             _write_message(connection, row, body)
             messages += 1
+            if progress is not None and messages % _PROGRESS_EVERY == 0:
+                progress(messages, total)
         labels, events = _refresh_labels_events(connection, root)
         connection.commit()
     finally:
@@ -490,7 +511,10 @@ def build_index(
 
 
 def update_index(
-    exports_dir: Path | str, db_path: Path | str | None = None
+    exports_dir: Path | str,
+    db_path: Path | str | None = None,
+    *,
+    progress: Callable[[int, int], None] | None = None,
 ) -> dict[str, int]:
     """Manifest-checked update: re-parse only new, changed, or gone files.
 
@@ -498,17 +522,22 @@ def update_index(
     ``mtime`` + ``size`` is the change signal: a report edited in place
     with identical size and mtime would be missed until a full rebuild,
     which is the documented trade-off of a manifest over hashing.
+
+    ``progress``, when given, is called with ``(done, total)`` once up
+    front and then every 1,000 parsed reports, where ``total`` is the
+    number of reports that actually need parsing (added + updated) —
+    the manifest stat walk and the deletions are fast and unreported.
     """
     root = _require_exports_dir(exports_dir)
     db = Path(db_path) if db_path is not None else default_db_path(root)
     if not db.exists():
-        counts = build_index(root, db)
+        counts = build_index(root, db, progress=progress)
         return {"added": counts["messages"], "updated": 0, "removed": 0, **counts}
     connection = _connect(db)
     try:
         if not _schema_ok(connection):
             connection.close()
-            counts = build_index(root, db)
+            counts = build_index(root, db, progress=progress)
             return {
                 "added": counts["messages"],
                 "updated": 0,
@@ -540,16 +569,27 @@ def update_index(
                     (report_path,),
                 )
                 removed += 1
+        # The to-parse list first: its length is the total the
+        # progress callback reports against.
+        to_parse = [
+            report_path
+            for report_path, (mtime, size) in current.items()
+            if report_path not in stored or stored[report_path] != (mtime, size)
+        ]
+        total_to_parse = len(to_parse)
+        if progress is not None:
+            progress(0, total_to_parse)
         added = updated = 0
-        for report_path, (mtime, size) in current.items():
+        for report_path in to_parse:
+            row, body = _parse_report_file(root / report_path, root)
+            _write_message(connection, row, body)
             if report_path not in stored:
-                row, body = _parse_report_file(root / report_path, root)
-                _write_message(connection, row, body)
                 added += 1
-            elif stored[report_path] != (mtime, size):
-                row, body = _parse_report_file(root / report_path, root)
-                _write_message(connection, row, body)
+            else:
                 updated += 1
+            parsed = added + updated
+            if progress is not None and parsed % _PROGRESS_EVERY == 0:
+                progress(parsed, total_to_parse)
         labels, events = _refresh_labels_events(connection, root)
         connection.commit()
         total = connection.execute("SELECT COUNT(*) FROM messages").fetchone()[0]

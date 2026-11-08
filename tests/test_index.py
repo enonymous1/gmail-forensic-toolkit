@@ -541,3 +541,73 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
 def _strip_ansi(text: str) -> str:
     return _ANSI_RE.sub("", text)
+
+
+def _many_reports(tmp_path: Path, count: int, start: int = 0) -> Path:
+    """``count`` reports in one brand dir, for progress/cadence tests."""
+    root = tmp_path / "exports"
+    sender_dir = ensure_directory(root / "Example" / "sender_at_example_com")
+    for i in range(start, start + count):
+        (sender_dir / f"2026-07-21_1000_Report{i:04d}.md").write_text(
+            _make_report(
+                sender="Fictional Sender <sender@example.com>",
+                subject=f"Report {i:04d}",
+                date=datetime(2026, 7, 21, 10, 0, tzinfo=timezone.utc),
+                brand="Example",
+                body_plain=f"body {i}",
+                message_id=f"prog-{i}",
+            ),
+            encoding="utf-8",
+        )
+    return root
+
+
+def test_build_index_progress(tmp_path: Path) -> None:
+    root = _many_reports(tmp_path, 2500)
+    calls: list[tuple[int, int]] = []
+    counts = index_db.build_index(
+        root, progress=lambda done, total: calls.append((done, total))
+    )
+    assert counts["messages"] == 2500
+    # The scale first, then every 1,000 parsed reports.
+    assert calls == [(0, 2500), (1000, 2500), (2000, 2500)]
+
+
+def test_update_index_progress(tmp_path: Path) -> None:
+    root = _many_reports(tmp_path, 100)
+    index_db.build_index(root)
+    _many_reports(tmp_path, 1500, start=100)
+    calls: list[tuple[int, int]] = []
+    counts = index_db.update_index(
+        root, progress=lambda done, total: calls.append((done, total))
+    )
+    assert counts["added"] == 1500
+    assert counts["messages"] == 1600
+    # The total is the reports that actually need parsing, not all of them.
+    assert calls == [(0, 1500), (1000, 1500)]
+    # Nothing to do: one call with a zero total, and no parsing.
+    calls.clear()
+    counts = index_db.update_index(
+        root, progress=lambda done, total: calls.append((done, total))
+    )
+    assert counts["added"] == 0 and counts["updated"] == 0
+    assert calls == [(0, 0)]
+
+
+def test_build_cli_progress_and_quiet(tmp_path: Path) -> None:
+    root = _many_reports(tmp_path, 1500)
+    result = runner.invoke(app, ["index", "build", "--exports-dir", str(root)])
+    assert result.exit_code == 0, result.output
+    combined = result.output + getattr(result, "stderr", "")
+    assert "Indexing 1,500 report(s)..." in combined
+    assert "1,000 / 1,500 (67%)" in combined
+    assert "Indexed 1500 message(s)" in result.output
+    # --quiet suppresses the progress lines, not the summary.
+    root2 = _many_reports(tmp_path / "second", 100)
+    result = runner.invoke(
+        app, ["index", "build", "--exports-dir", str(root2), "--quiet"]
+    )
+    assert result.exit_code == 0, result.output
+    combined = result.output + getattr(result, "stderr", "")
+    assert "Indexing" not in combined
+    assert "Indexed 100 message(s)" in result.output

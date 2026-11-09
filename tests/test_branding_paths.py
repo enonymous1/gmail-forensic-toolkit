@@ -7,8 +7,10 @@ from datetime import datetime
 import pytest
 
 from gmail_toolkit.branding import (
+    derive_brand_from_domain,
     extract_domain,
     load_brands,
+    registrable_domain,
     resolve_brand,
     resolve_brand_from_map,
 )
@@ -28,11 +30,42 @@ def test_extract_domain_handles_display_names_and_case():
 def test_resolve_brand_subdomain_and_default():
     brands = {"example.com": "Example"}
     assert resolve_brand_from_map("a@mail.example.com", brands) == "Example"
-    assert resolve_brand("a@mail.example.com", None) == "Individual"
-    assert resolve_brand("a@example.com") == "Individual"
+    # No mapping: the brand is derived from the registrable domain.
+    assert resolve_brand("a@mail.example.com", None) == "Example"
+    assert resolve_brand("a@example.com") == "Example"
     assert resolve_brand("a@google.com") == "Google"
     assert resolve_brand("a@mail.google.com") == "Google"
+    # Generic domains and bare names still fall back to Individual.
+    assert resolve_brand("a@gmail.com") == "Individual"
     assert resolve_brand("not-an-address") == "Individual"
+
+
+def test_derive_brand_from_domain():
+    assert derive_brand_from_domain("slickdeals.net") == "Slickdeals"
+    assert derive_brand_from_domain("da.slickdeals.net") == "Slickdeals"
+    assert derive_brand_from_domain("em.target.com") == "Target"
+    assert derive_brand_from_domain("rs.email.nextdoor.com") == "Nextdoor"
+    assert derive_brand_from_domain("example.co.uk") == "Example"
+    assert derive_brand_from_domain("mail.example.com.au") == "Example"
+    assert derive_brand_from_domain("gmail.com") == ""
+    assert derive_brand_from_domain("yahoo.com") == ""
+    assert derive_brand_from_domain("") == ""
+    assert derive_brand_from_domain("not-a-domain") == "Not-A-Domain"
+
+
+def test_registrable_domain():
+    assert registrable_domain("example.com") == "example.com"
+    assert registrable_domain("mail.example.com") == "example.com"
+    assert registrable_domain("example.co.uk") == "example.co.uk"
+    assert registrable_domain("mail.example.co.uk") == "example.co.uk"
+    assert registrable_domain("example.com.au") == "example.com.au"
+
+
+def test_resolve_brand_explicit_map_wins_over_derivation():
+    # An explicit mapping beats the derived name, even when they differ.
+    brands = {"slickdeals.net": "Slickdeals Deals"}
+    assert resolve_brand_from_map("a@da.slickdeals.net", brands) == "Slickdeals Deals"
+    assert resolve_brand_from_map("a@slickdeals.net", brands) == "Slickdeals Deals"
 
 
 def test_load_brands_missing_file_uses_defaults_and_invalid_raises(tmp_path):

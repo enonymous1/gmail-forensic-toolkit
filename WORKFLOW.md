@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.29.0. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.30.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -185,7 +185,16 @@ changes a filter.
 
 The structure comes from a brands file plus a plan file. Edit the
 brands file first — it maps domains to brands, so it is where the
-grouping is decided:
+grouping is decided. A domain with no mapping is not left as
+`Individual`: the brand is derived from its registrable domain
+(`slickdeals.net` -> `Slickdeals`, `em.target.com` -> `Target`),
+unless it is a generic/free-mail domain, which stays `Individual`.
+To glean a brands file from the archive instead of writing one by
+hand, run `gmail-toolkit brands suggest` — it counts messages per
+sender domain in the index and writes the derived mappings to
+`brands.json` for review. The same derivation applies at index
+time, so `index build`/`index update` give old reports their
+derived brand in the viewer's filter without moving any files.
 
 ```json
 {"example.com": "ExampleBrand", "other.com": "OtherBrand"}

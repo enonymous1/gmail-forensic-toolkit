@@ -15,6 +15,7 @@ from pathlib import Path
 
 import typer
 
+from ..branding import load_brands
 from ..index_db import (
     build_index,
     default_db_path,
@@ -71,6 +72,11 @@ def build(
         "--workers",
         help="Processes to parse reports with (1 = sequential).",
     ),
+    brands: Path | None = typer.Option(
+        None,
+        "--brands",
+        help="Brands file (JSON domain -> brand); default: built-ins only.",
+    ),
 ) -> None:
     """Full rebuild of the index from all of ``exports/``."""
     if workers < 1:
@@ -82,6 +88,7 @@ def build(
             db_path,
             progress=None if quiet else _make_index_progress("Indexing"),
             workers=workers,
+            brands=load_brands(brands),
         )
     except (FileNotFoundError, sqlite3.OperationalError) as exc:
         _handle_db_error(exc)
@@ -108,6 +115,11 @@ def update(
         "--workers",
         help="Processes to parse reports with (1 = sequential).",
     ),
+    brands: Path | None = typer.Option(
+        None,
+        "--brands",
+        help="Brands file (JSON domain -> brand); default: built-ins only.",
+    ),
 ) -> None:
     """Incremental update: re-parse only new, changed, or gone reports.
 
@@ -122,6 +134,7 @@ def update(
             db_path,
             progress=None if quiet else _make_index_progress("Updating"),
             workers=workers,
+            brands=load_brands(brands),
         )
     except (FileNotFoundError, sqlite3.OperationalError) as exc:
         _handle_db_error(exc)

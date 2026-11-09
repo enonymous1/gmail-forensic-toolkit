@@ -24,7 +24,7 @@ def test_cli_help_and_version():
     assert runner.invoke(app, ["scrape", "--help"]).exit_code == 0
     result = runner.invoke(app, ["--version"])
     assert result.exit_code == 0
-    assert "gmail-toolkit 2.29.0" in result.output
+    assert "gmail-toolkit 2.30.0" in result.output
 
 
 def test_scrape_writes_sorted_csv(monkeypatch, tmp_path, fake_service):
@@ -43,7 +43,7 @@ def test_archive_writes_markdown_and_sources(monkeypatch, tmp_path, fake_service
         patch.chdir(tmp_path)
         result = runner.invoke(app, ["archive", "contact", "sender@example.com"])
     assert result.exit_code == 0, result.output
-    sender_dir = tmp_path / "exports" / "Individual" / "sender_at_example_com"
+    sender_dir = tmp_path / "exports" / "Example" / "sender_at_example_com"
     reports = list(sender_dir.glob("*.md"))
     assert len(reports) == 1
     assert "Category**: Meeting" in reports[0].read_text(encoding="utf-8")
@@ -142,7 +142,7 @@ def test_batch_process_reads_csv_and_archives(monkeypatch, tmp_path, fake_servic
         patch.chdir(tmp_path)
         result = runner.invoke(app, ["batch", "process", "--batch-size", "1"])
     assert result.exit_code == 0, result.output
-    assert list((tmp_path / "exports" / "Individual").rglob("*.md"))
+    assert list((tmp_path / "exports" / "Example").rglob("*.md"))
 
 
 def test_batch_process_accepts_brands_file(monkeypatch, tmp_path, fake_service):

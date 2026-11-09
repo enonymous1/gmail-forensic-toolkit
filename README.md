@@ -225,7 +225,10 @@ gmail-toolkit restore rebuild exports
 # Label inventory (read-only)
 gmail-toolkit labels inventory
 gmail-toolkit labels details
-# Offline, from the imported Takeout only — no API call:
+# Offline, from the imported Takeout only — no API call. System
+# labels are typed correctly: Takeout's display names ("Category
+# Promotions", "Inbox") map to the API's system IDs, so they come out
+# "system" instead of "user".
 gmail-toolkit labels from-takeout
 # Repair pre-2.26.0 imports whose labels were split naively on commas
 # (dry-run first, then index update to load the corrected labels):
@@ -440,6 +443,36 @@ duplicates, re-archives would write duplicate reports), so backfill
 is a separate step, not part of this release. The viewer does not
 serve `.eml` files yet; they are files on disk beside their reports.
 
+### Brands
+
+A brand comes from the sender's domain. An explicit brands file
+(JSON, domain -> brand) wins; otherwise the brand is derived from
+the registrable domain (`slickdeals.net` -> `Slickdeals`,
+`em.target.com` -> `Target`), and generic/free-mail domains stay
+`Individual` — a personal correspondent's brand is the person, not
+their mail provider. The five built-in defaults are Google,
+Microsoft, GitHub, Apple, and Amazon. The derivation applies at
+import/archive time (the report's frontmatter Brand and its
+directory), at `organize plan` time (the label path), and at
+`index build`/`index update` time: a report whose frontmatter Brand
+is empty or the `Individual` fallback gets the derived brand in the
+index, so the viewer's brand filter improves for reports imported
+before the derivation existed, without moving any files. Pass a
+brands file with `--brands` on any of those commands.
+
+To glean a brands file from the archive itself, instead of writing
+one by hand:
+
+```bash
+gmail-toolkit brands suggest
+```
+
+It counts messages per sender domain in the index, derives a brand
+for each domain the current mapping does not already cover, and
+writes the suggestions to `brands.json` (override with `--output`).
+Review it, edit the names you dislike, and use it with `--brands`.
+Generic domains are never suggested.
+
 ### Organising the live inbox from a plan
 
 The Takeout analysis defines the structure; the live inbox is where it
@@ -531,7 +564,11 @@ brand, sender, subject, and body. A build reports progress to stderr —
 the total up front, then every 1,000 reports with a percentage — so a
 long build never sits silent; `index update` reports the same way over
 the reports it actually has to re-parse, and `--quiet` suppresses it
-on both. Frontmatter is parsed with PyYAML's C loader when libyaml is
+on both. A report whose frontmatter Brand is empty or the
+`Individual` fallback gets its brand derived from the sender at
+index time (see Brands), so the brand filter improves for reports
+imported before the derivation existed; pass `--brands <file>` to use
+a brands file instead of the built-ins. Frontmatter is parsed with PyYAML's C loader when libyaml is
 present (the normal case, including the Windows wheels), falling back
 to the pure-Python loader otherwise — the index it builds is identical
 either way. With `--workers N`, report parsing runs in N processes

@@ -72,6 +72,7 @@ from typing import Any
 
 import yaml
 
+from .branding import load_brands, resolve_brand_from_map
 from .dates import wallclock_to_epoch
 from .paths import iter_report_paths, write_text_atomic
 
@@ -813,6 +814,7 @@ def _index_paths(
     *,
     progress: Callable[[int, int], None] | None = None,
     workers: int = 1,
+    brands: dict[str, str] | None = None,
 ) -> int:
     """Parse *paths* and write them to *connection*, in file order.
 
@@ -824,16 +826,24 @@ def _index_paths(
     ``workers`` > 1, parsing runs in worker processes while this
     process writes (SQLite has a single writer); a pool that cannot
     be created falls back to sequential parsing. A worker failure
-    aborts the run, leaving the committed prefix in place.
+    aborts the run, leaving the committed prefix in place. When the
+    frontmatter Brand is empty or the ``Individual`` fallback, the
+    brand is derived from the sender via *brands* (explicit mappings
+    win, otherwise the registrable domain) — so the viewer's brand
+    filter improves for reports imported before the derivation
+    existed, without moving any files.
     """
     total = len(paths)
     if progress is not None:
         progress(0, total)
     written = 0
+    brands = load_brands(None) if brands is None else brands
 
     def _write(parsed: list[tuple[dict[str, Any], str]]) -> None:
         nonlocal written
         for row, body in parsed:
+            if row.get("brand") in ("", "Individual"):
+                row["brand"] = resolve_brand_from_map(row.get("sender", ""), brands)
             _write_message(connection, row, body)
             written += 1
             if progress is not None and written % _PROGRESS_EVERY == 0:
@@ -903,6 +913,7 @@ def build_index(
     *,
     progress: Callable[[int, int], None] | None = None,
     workers: int = 1,
+    brands: dict[str, str] | None = None,
 ) -> dict[str, int]:
     """Full rebuild: drop every table and re-index all of ``exports/``.
 
@@ -931,7 +942,7 @@ def build_index(
         # meaningful (a count alone does not say how far along it is).
         paths = list(iter_report_paths(root))
         messages = _index_paths(
-            connection, paths, root, progress=progress, workers=workers
+            connection, paths, root, progress=progress, workers=workers, brands=brands
         )
         _rebuild_fts(connection)
         _set_fts_complete(connection, True)
@@ -948,6 +959,7 @@ def update_index(
     *,
     progress: Callable[[int, int], None] | None = None,
     workers: int = 1,
+    brands: dict[str, str] | None = None,
 ) -> dict[str, int]:
     """Manifest-checked update: re-parse only new, changed, or gone files.
 
@@ -965,13 +977,17 @@ def update_index(
     root = _require_exports_dir(exports_dir)
     db = Path(db_path) if db_path is not None else default_db_path(root)
     if not db.exists():
-        counts = build_index(root, db, progress=progress, workers=workers)
+        counts = build_index(
+            root, db, progress=progress, workers=workers, brands=brands
+        )
         return {"added": counts["messages"], "updated": 0, "removed": 0, **counts}
     connection = _connect(db)
     try:
         if not _schema_ok(connection):
             connection.close()
-            counts = build_index(root, db, progress=progress, workers=workers)
+            counts = build_index(
+                root, db, progress=progress, workers=workers, brands=brands
+            )
             return {
                 "added": counts["messages"],
                 "updated": 0,
@@ -1014,6 +1030,7 @@ def update_index(
             root,
             progress=progress,
             workers=workers,
+            brands=brands,
         )
         labels, events = _refresh_labels_events(connection, root)
         # The search index is rebuilt, not patched: anything changed
@@ -1282,3 +1299,33 @@ def index_stats(db_path: Path | str) -> dict[str, Any]:
         }
     finally:
         connection.close()
+
+
+def sender_domain_counts(db_path: Path | str) -> list[tuple[str, int]]:
+    """Sender domain -> message count, from the index (read-only).
+
+    Returns [] when there is no index or it is not usable. The domain
+    is extracted from each report's sender; senders without a usable
+    address are skipped. Sorted by count descending, then domain.
+    """
+    from .branding import extract_domain
+
+    db = Path(db_path)
+    if not db.is_file():
+        return []
+    try:
+        connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    except sqlite3.Error:
+        return []
+    try:
+        rows = connection.execute("SELECT sender FROM messages").fetchall()
+    except sqlite3.Error:
+        return []
+    finally:
+        connection.close()
+    counts: Counter[str] = Counter()
+    for (sender,) in rows:
+        domain = extract_domain(sender or "")
+        if domain:
+            counts[domain] += 1
+    return sorted(counts.items(), key=lambda item: (-item[1], item[0]))

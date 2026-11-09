@@ -325,6 +325,30 @@ def _labeled_reports(tmp_path: Path) -> Path:
     return root
 
 
+def test_build_takeout_inventory_types_display_names() -> None:
+    """Takeout display names map to the API's system-label IDs."""
+    data = labels_module.build_takeout_inventory(
+        {
+            "Category Promotions": 5,
+            "Inbox": 3,
+            "Important": 2,
+            "Archived": 4,
+            "Unread": 4,
+            "Category Bills": 1,
+            "Slickdeals Alerts <deals@da.slickdeals.net>": 1,
+        }
+    )
+    by_name = {entry["name"]: entry["type"] for entry in data}
+    assert by_name["Category Promotions"] == "system"
+    assert by_name["Inbox"] == "system"
+    assert by_name["Important"] == "system"
+    # Pseudo-labels and custom labels are not system labels.
+    assert by_name["Archived"] == "user"
+    assert by_name["Unread"] == "user"
+    assert by_name["Category Bills"] == "user"
+    assert by_name["Slickdeals Alerts <deals@da.slickdeals.net>"] == "user"
+
+
 def test_labels_from_takeout_uses_index(tmp_path: Path) -> None:
     root = _labeled_reports(tmp_path)
     index_db.build_index(root)

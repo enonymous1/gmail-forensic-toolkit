@@ -150,7 +150,7 @@ def test_organize_core_dry_run_makes_no_changes(fake_service):
     label_path, count = organize_sender.organize_sender(
         fake_service, "sender@example.com", dry_run=True
     )
-    assert label_path == "Archive-Brands/Individual/sender@example.com"
+    assert label_path == "Archive-Brands/Example/sender@example.com"
     assert count == 1
     assert fake_service.messages_api.batch_modify_calls == []
 

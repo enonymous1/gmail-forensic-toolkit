@@ -131,7 +131,7 @@ def test_import_writes_reports_duplicates_and_fallback_ids(
     # subject is what forces quotes there.)
     assert "Subject: No date note" in joined
     assert "MessageID: mbox-" in joined
-    nodate = list((exports / "Individual" / "other_at_example_com").glob("nodate_*.md"))
+    nodate = list((exports / "Example" / "other_at_example_com").glob("nodate_*.md"))
     assert len(nodate) == 1
     # Message 4: attachment metadata recorded, bytes not extracted.
     assert "## Attachments" in joined
@@ -226,7 +226,7 @@ def test_preview_reports_counts(tmp_path: Path, mbox_file: Path) -> None:
     assert data["sender_count"] == 2
     assert data["date_min"] == datetime(2026, 7, 21, 14, 0, tzinfo=timezone.utc)
     assert data["date_max"] == datetime(2026, 7, 21, 14, 4, tzinfo=timezone.utc)
-    assert data["by_brand"] == [("Individual", 5)]
+    assert data["by_brand"] == [("Example", 5)]
     assert data["top_senders"][0] == ("Fictional Sender <sender@example.com>", 4)
     # Preview writes nothing, not even the exports directory itself.
     assert not exports.exists()
@@ -555,10 +555,10 @@ def test_import_extracts_attachments(tmp_path: Path, mbox_file: Path) -> None:
     assert counts["attachments"] == 1
     assert counts["attachment_bytes"] == 9
     stem = "2026-07-21_1003_With attachment"
-    extracted = exports / "Individual" / "sender_at_example_com" / f"{stem}.attachments"
+    extracted = exports / "Example" / "sender_at_example_com" / f"{stem}.attachments"
     pdf = extracted / "report.pdf"
     assert pdf.read_bytes() == b"%PDF-1.4\n"
-    report = exports / "Individual" / "sender_at_example_com" / f"{stem}.md"
+    report = exports / "Example" / "sender_at_example_com" / f"{stem}.md"
     data = _frontmatter_of(report)
     assert data["AttachmentPaths"] == [f"{stem}.attachments/report.pdf"]
     assert "extracted to" in report.read_text(encoding="utf-8")
@@ -575,7 +575,7 @@ def test_import_without_flag_extracts_nothing(tmp_path: Path, mbox_file: Path) -
     assert list(exports.rglob("*.attachments")) == []
     report = (
         exports
-        / "Individual"
+        / "Example"
         / "sender_at_example_com"
         / "2026-07-21_1003_With attachment.md"
     )

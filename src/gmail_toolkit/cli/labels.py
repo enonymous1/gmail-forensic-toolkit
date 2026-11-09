@@ -131,6 +131,19 @@ def details(
     export_details(get_gmail_service(), output_dir)
 
 
+def _normalize_system_label(name: str) -> str:
+    """Map a Takeout display name to the API's system-label ID form.
+
+    Takeout carries display names (``Category Promotions``, ``Inbox``),
+    while the API's system labels are IDs (``CATEGORY_PROMOTIONS``,
+    ``INBOX``). Uppercasing and underscoring the spaces bridges them,
+    so a from-takeout inventory types its system labels correctly.
+    Names that are not system labels (``Archived``, ``Unread``,
+    ``Category Bills``) stay unmatched and therefore ``user``.
+    """
+    return name.upper().replace(" ", "_")
+
+
 def build_takeout_inventory(counts: dict[str, int]) -> list[dict[str, Any]]:
     """Turn label name -> message count into a labels.json inventory.
 
@@ -144,7 +157,9 @@ def build_takeout_inventory(counts: dict[str, int]) -> list[dict[str, Any]]:
         {
             "id": name,
             "name": name,
-            "type": "system" if name in SYSTEM_LABELS else "user",
+            "type": (
+                "system" if _normalize_system_label(name) in SYSTEM_LABELS else "user"
+            ),
             "messagesTotal": count,
             "messagesUnread": None,
         }

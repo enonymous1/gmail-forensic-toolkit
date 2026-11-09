@@ -433,6 +433,60 @@ def _read_labels(root: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def count_labels_from_index(db_path: Path) -> dict[str, int] | None:
+    """Count per-message labels from an index DB, or None if unusable.
+
+    One ``json_each`` aggregation over the ``messages.labels`` column,
+    so no report files are read. Returns None when the file is
+    missing, is not a readable index, or has no labels column, so the
+    caller can fall back to walking the reports.
+    """
+    if not db_path.is_file():
+        return None
+    try:
+        connection = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    except sqlite3.Error:
+        return None
+    try:
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(messages)")}
+        if "labels" not in columns:
+            return None
+        rows = connection.execute(
+            "SELECT value, COUNT(*) FROM messages, json_each(messages.labels)"
+            " WHERE json_valid(messages.labels) GROUP BY value ORDER BY value"
+        ).fetchall()
+    except sqlite3.Error:
+        return None
+    finally:
+        connection.close()
+    return {str(name): int(count) for name, count in rows}
+
+
+def count_labels_from_reports(root: Path) -> tuple[dict[str, int], int]:
+    """Count per-message labels by walking the reports under *root*.
+
+    Parses each report's ``Labels`` frontmatter (the same parse the
+    index build uses). Returns ``(counts, skipped)``; a report that
+    cannot be read or parsed is skipped and counted, never fatal.
+    """
+    counts: dict[str, int] = {}
+    skipped = 0
+    for path in iter_report_paths(root):
+        try:
+            row, _body = _parse_report_file(path, root)
+            labels = json.loads(row.get("labels", "[]"))
+        except (OSError, ValueError):
+            skipped += 1
+            continue
+        if not isinstance(labels, list):
+            skipped += 1
+            continue
+        for label in labels:
+            if isinstance(label, str) and label:
+                counts[label] = counts.get(label, 0) + 1
+    return counts, skipped
+
+
 def _read_events(root: Path) -> list[dict[str, str]]:
     """Read every ``events.csv`` under ``calendar/events/``."""
     import csv

@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import csv
 import json
-from datetime import datetime
+from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 from googleapiclient.errors import HttpError
 from typer.testing import CliRunner
 
-from gmail_toolkit import auth, calendar_api
+from gmail_toolkit import auth, calendar_api, index_db
 from gmail_toolkit.cli import calendar as calendar_module
 from gmail_toolkit.cli import labels as labels_module
 from gmail_toolkit.cli.main import app
@@ -19,7 +20,9 @@ from gmail_toolkit.gmail_api import (
     get_label,
     list_labels,
 )
+from gmail_toolkit.paths import ensure_directory
 from tests.conftest import FakeCalendarService, FakeService
+from tests.test_index import _make_report
 
 runner = CliRunner()
 
@@ -282,3 +285,107 @@ def test_calendar_service_with_no_events_writes_header_only(monkeypatch, tmp_pat
         )
     )
     assert rows == []
+
+
+def _labeled_reports(tmp_path: Path) -> Path:
+    """Five reports with Takeout labels, for the from-takeout tests."""
+    root = tmp_path / "exports"
+    sender_dir = ensure_directory(root / "Example" / "sender_at_example_com")
+    label_sets = [
+        ["INBOX", "Work"],
+        ["SENT", "Work", "Receipts"],
+        ["INBOX", "Work"],
+        ["SENT", "Work", "Receipts"],
+        ["INBOX", "Work"],
+    ]
+    for i, labelids in enumerate(label_sets):
+        (sender_dir / f"2026-07-21_1000_Report{i:04d}.md").write_text(
+            _make_report(
+                sender="Fictional Sender <sender@example.com>",
+                subject=f"Report {i:04d}",
+                date=datetime(2026, 7, 21, 10, 0, tzinfo=timezone.utc),
+                brand="Example",
+                body_plain=f"body {i}",
+                message_id=f"prog-{i}",
+                labelids=labelids,
+            ),
+            encoding="utf-8",
+        )
+    return root
+
+
+def test_labels_from_takeout_uses_index(tmp_path: Path) -> None:
+    root = _labeled_reports(tmp_path)
+    index_db.build_index(root)
+    result = runner.invoke(app, ["labels", "from-takeout", "--exports-dir", str(root)])
+    assert result.exit_code == 0, result.output
+    assert "from index" in result.output
+    data = json.loads((root / "labels" / "labels.json").read_text(encoding="utf-8"))
+    assert data == [
+        {
+            "id": "INBOX",
+            "name": "INBOX",
+            "type": "system",
+            "messagesTotal": 3,
+            "messagesUnread": None,
+        },
+        {
+            "id": "Receipts",
+            "name": "Receipts",
+            "type": "user",
+            "messagesTotal": 2,
+            "messagesUnread": None,
+        },
+        {
+            "id": "SENT",
+            "name": "SENT",
+            "type": "system",
+            "messagesTotal": 2,
+            "messagesUnread": None,
+        },
+        {
+            "id": "Work",
+            "name": "Work",
+            "type": "user",
+            "messagesTotal": 5,
+            "messagesUnread": None,
+        },
+    ]
+    # The index and viewer read the inventory back unchanged.
+    assert [row["name"] for row in index_db._read_labels(root)] == [
+        "INBOX",
+        "Receipts",
+        "SENT",
+        "Work",
+    ]
+
+
+def test_labels_from_takeout_falls_back_to_reports(tmp_path: Path) -> None:
+    root = _labeled_reports(tmp_path)
+    result = runner.invoke(app, ["labels", "from-takeout", "--exports-dir", str(root)])
+    assert result.exit_code == 0, result.output
+    assert "from reports" in result.output
+    data = json.loads((root / "labels" / "labels.json").read_text(encoding="utf-8"))
+    assert [(row["name"], row["messagesTotal"]) for row in data] == [
+        ("INBOX", 3),
+        ("Receipts", 2),
+        ("SENT", 2),
+        ("Work", 5),
+    ]
+
+
+def test_labels_from_takeout_refuses_missing_exports_dir(tmp_path: Path) -> None:
+    result = runner.invoke(
+        app, ["labels", "from-takeout", "--exports-dir", str(tmp_path / "no-exports")]
+    )
+    assert result.exit_code != 0
+    assert "No exports directory" in result.output
+
+
+def test_labels_from_takeout_empty_exports(tmp_path: Path) -> None:
+    root = tmp_path / "exports"
+    root.mkdir()
+    result = runner.invoke(app, ["labels", "from-takeout", "--exports-dir", str(root)])
+    assert result.exit_code == 0, result.output
+    data = json.loads((root / "labels" / "labels.json").read_text(encoding="utf-8"))
+    assert data == []

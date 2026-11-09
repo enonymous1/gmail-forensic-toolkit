@@ -117,6 +117,17 @@ def test_home_shows_counts(exports_dir: Path) -> None:
     assert b"1 calendar event(s)" in response.data
 
 
+def test_viewer_has_dark_mode_toggle(exports_dir: Path) -> None:
+    client = create_app(exports_dir).test_client()
+    html = client.get("/").get_data(as_text=True)
+    # Follows the system by default, with an explicit override toggle.
+    assert "prefers-color-scheme" in html
+    assert 'id="theme-toggle"' in html
+    assert "gft-theme" in html
+    assert "data-theme" in html
+    assert "--bg: #1b1b1b" in html
+
+
 def test_reports_list_search_and_brand_filter(exports_dir: Path) -> None:
     client = create_app(exports_dir).test_client()
     response = client.get("/reports")

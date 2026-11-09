@@ -34,7 +34,11 @@ What it does, in one line each:
 - **Labels** — export the whole label inventory. `labels inventory` writes
   the list response to `exports/labels/labels.json`; `labels details`
   writes one JSON file per label plus a joined file, with per-label counts.
-  Read-only.
+  Read-only. `labels from-takeout` builds the same inventory offline from
+  the imported Takeout — no API call, no OAuth — counting the Labels each
+  report carries (fast from the search index, otherwise by walking the
+  reports). Its IDs are the label names (Takeout carries names, not
+  Gmail's opaque IDs) and unread counts are blank.
 - **Calendar** — export Google Calendar data as CSV. `calendar calendars`
   lists every calendar, `calendar upcoming` exports the next events on one
   calendar, and `calendar events --all` exports every event of every
@@ -172,6 +176,8 @@ gmail-toolkit restore rebuild exports
 # Label inventory (read-only)
 gmail-toolkit labels inventory
 gmail-toolkit labels details
+# Offline, from the imported Takeout only — no API call:
+gmail-toolkit labels from-takeout
 
 # Calendar exports (read-only; delete credentials/token.json first if your
 # stored token predates the Calendar scope)
@@ -180,6 +186,8 @@ gmail-toolkit calendar upcoming --max-results 10
 gmail-toolkit calendar events --all
 
 # Browse exports in a browser (read-only, localhost only)
+# Follows your system light/dark setting; the Theme button in the nav
+# overrides it (System / Dark / Light, remembered per browser).
 gmail-toolkit serve
 gmail-toolkit serve --exports-dir exports --port 5000
 

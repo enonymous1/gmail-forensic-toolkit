@@ -4,18 +4,93 @@
 <meta charset="utf-8">
 <title>{% block title %}Gmail Forensic Toolkit{% endblock %}</title>
 <style>
-  body { font-family: system-ui, sans-serif; max-width: 1000px; margin: 2rem auto; padding: 0 1rem; color: #222; }
-  nav a { margin-right: 1rem; }
+  :root {
+    color-scheme: light;
+    --bg: #fff;
+    --fg: #222;
+    --muted: #555;
+    --border: #ccc;
+    --th-bg: #f0f0f0;
+    --pre-bg: #f5f5f5;
+    --note-bg: #fff8e1;
+    --note-border: #e6c200;
+    --warn-bg: #fdecea;
+    --warn-border: #d9534f;
+    --link: #0b5cad;
+    --quote-fg: #444;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --bg: #1b1b1b;
+      --fg: #ddd;
+      --muted: #aaa;
+      --border: #444;
+      --th-bg: #2a2a2a;
+      --pre-bg: #262626;
+      --note-bg: #3a2f00;
+      --note-border: #8a7300;
+      --warn-bg: #3d1a18;
+      --warn-border: #a33;
+      --link: #7fb3ff;
+      --quote-fg: #bbb;
+    }
+  }
+  [data-theme="light"] {
+    color-scheme: light;
+    --bg: #fff;
+    --fg: #222;
+    --muted: #555;
+    --border: #ccc;
+    --th-bg: #f0f0f0;
+    --pre-bg: #f5f5f5;
+    --note-bg: #fff8e1;
+    --note-border: #e6c200;
+    --warn-bg: #fdecea;
+    --warn-border: #d9534f;
+    --link: #0b5cad;
+    --quote-fg: #444;
+  }
+  [data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #1b1b1b;
+    --fg: #ddd;
+    --muted: #aaa;
+    --border: #444;
+    --th-bg: #2a2a2a;
+    --pre-bg: #262626;
+    --note-bg: #3a2f00;
+    --note-border: #8a7300;
+    --warn-bg: #3d1a18;
+    --warn-border: #a33;
+    --link: #7fb3ff;
+    --quote-fg: #bbb;
+  }
+  body { font-family: system-ui, sans-serif; max-width: 1000px; margin: 2rem auto; padding: 0 1rem; color: var(--fg); background: var(--bg); }
+  nav a { margin-right: 1rem; color: var(--link); }
+  a { color: var(--link); }
   table { border-collapse: collapse; width: 100%; }
-  th, td { border: 1px solid #ccc; padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; }
-  th { background: #f0f0f0; }
-  .note { background: #fff8e1; border: 1px solid #e6c200; padding: 0.6rem 1rem; }
-  .warning { background: #fdecea; border: 1px solid #d9534f; padding: 0.6rem 1rem; }
-  .meta { color: #555; }
-  pre, code { background: #f5f5f5; }
+  th, td { border: 1px solid var(--border); padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; }
+  th { background: var(--th-bg); }
+  .note { background: var(--note-bg); border: 1px solid var(--note-border); padding: 0.6rem 1rem; }
+  .warning { background: var(--warn-bg); border: 1px solid var(--warn-border); padding: 0.6rem 1rem; }
+  .meta { color: var(--muted); }
+  pre, code { background: var(--pre-bg); }
   pre { padding: 1rem; overflow-x: auto; }
-  blockquote { border-left: 3px solid #ccc; margin-left: 0; padding-left: 1rem; color: #444; }
+  blockquote { border-left: 3px solid var(--border); margin-left: 0; padding-left: 1rem; color: var(--quote-fg); }
+  #theme-toggle { float: right; font: inherit; color: var(--fg); background: var(--pre-bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.15rem 0.5rem; cursor: pointer; }
 </style>
+<script>
+  // Apply the saved theme before first paint so the page never flashes
+  // the wrong one. "system" (the default) leaves the choice to
+  // prefers-color-scheme; "light"/"dark" override it via data-theme.
+  try {
+    var savedTheme = localStorage.getItem("gft-theme") || "system";
+    if (savedTheme !== "system") {
+      document.documentElement.setAttribute("data-theme", savedTheme);
+    }
+  } catch (e) { /* private mode: system preference applies */ }
+</script>
 </head>
 <body>
 <nav>
@@ -23,8 +98,38 @@
   <a href="/reports">Reports</a>
   <a href="/labels">Labels</a>
   <a href="/calendar">Calendar</a>
+  <button id="theme-toggle" type="button" title="Cycle theme: system, dark, light">Theme: System</button>
 </nav>
 <p class="note">Read-only viewer. It serves files under <code>{{ exports_dir }}</code> only, never contacts Gmail, and never modifies an export.</p>
 {% block content %}{% endblock %}
+<script>
+  (function () {
+    var button = document.getElementById("theme-toggle");
+    var order = ["system", "dark", "light"];
+    function current() {
+      try {
+        return localStorage.getItem("gft-theme") || "system";
+      } catch (e) {
+        return "system";
+      }
+    }
+    function apply(theme) {
+      if (theme === "system") {
+        document.documentElement.removeAttribute("data-theme");
+      } else {
+        document.documentElement.setAttribute("data-theme", theme);
+      }
+      button.textContent = "Theme: " + theme.charAt(0).toUpperCase() + theme.slice(1);
+    }
+    button.addEventListener("click", function () {
+      var next = order[(order.indexOf(current()) + 1) % order.length];
+      try {
+        localStorage.setItem("gft-theme", next);
+      } catch (e) { /* private mode: applies for this page only */ }
+      apply(next);
+    });
+    apply(current());
+  })();
+</script>
 </body>
 </html>

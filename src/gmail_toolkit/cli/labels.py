@@ -11,15 +11,37 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import typer
 
 from ..auth import get_gmail_service
 from ..gmail_api import fetch_label_details, list_labels
+from ..index_db import count_labels_from_index, count_labels_from_reports
 from ..paths import ensure_directory, sanitize_filename, write_text_atomic
 from ..services import GmailService
 
 app = typer.Typer(help="Export the Gmail label inventory as JSON.")
+
+# Gmail's built-in labels, as returned by the API's list response.
+# Anything else in a Takeout is a user label.
+SYSTEM_LABELS = frozenset(
+    {
+        "CATEGORY_FORUMS",
+        "CATEGORY_PERSONAL",
+        "CATEGORY_PROMOTIONS",
+        "CATEGORY_SOCIAL",
+        "CATEGORY_UPDATES",
+        "CHAT",
+        "DRAFT",
+        "IMPORTANT",
+        "INBOX",
+        "SENT",
+        "SPAM",
+        "STARRED",
+        "TRASH",
+    }
+)
 
 
 def _print_table(labels: list[dict], details: dict[str, dict] | None = None) -> None:
@@ -102,6 +124,68 @@ def details(
     Labels whose detail request fails are skipped and counted.
     """
     export_details(get_gmail_service(), output_dir)
+
+
+def build_takeout_inventory(counts: dict[str, int]) -> list[dict[str, Any]]:
+    """Turn label name -> message count into a labels.json inventory.
+
+    The shape matches the Gmail API list response the ``inventory``
+    command writes, so the viewer and the index read it unchanged.
+    Takeout carries label names, not Gmail's opaque IDs, so ``id`` is
+    the name; ``messagesUnread`` is not recorded by an import, so it
+    is None.
+    """
+    return [
+        {
+            "id": name,
+            "name": name,
+            "type": "system" if name in SYSTEM_LABELS else "user",
+            "messagesTotal": count,
+            "messagesUnread": None,
+        }
+        for name, count in sorted(counts.items())
+    ]
+
+
+@app.command("from-takeout")
+def from_takeout(
+    exports_dir: Path = typer.Option(
+        Path("exports"),
+        "--exports-dir",
+        help="Directory holding the imported reports (and index.db).",
+    ),
+    output: Path | None = typer.Option(
+        None,
+        "--output",
+        help="Where to write the inventory JSON"
+        " (default: <exports-dir>/labels/labels.json).",
+    ),
+) -> None:
+    """Build the label inventory from the imported Takeout, offline.
+
+    Counts the Labels recorded in each report's frontmatter (from the
+    X-Gmail-Labels header). Uses the search index when it exists — a
+    single query — and otherwise walks the reports. No Gmail API call.
+    """
+    if not exports_dir.is_dir():
+        raise typer.BadParameter(f"No exports directory: {exports_dir}")
+    target = output if output is not None else exports_dir / "labels" / "labels.json"
+    counts = count_labels_from_index(exports_dir / "index.db")
+    if counts is not None:
+        source = f"index {exports_dir / 'index.db'}"
+        skipped = 0
+    else:
+        counts, skipped = count_labels_from_reports(exports_dir)
+        source = f"reports under {exports_dir}"
+    labels = build_takeout_inventory(counts)
+    _print_table(labels)
+    ensure_directory(target.parent)
+    write_text_atomic(target, json.dumps(labels, indent=2))
+    typer.echo(f"\n{len(labels)} label(s) saved to {target} (from {source})")
+    if skipped:
+        typer.echo(f"{skipped} report(s) could not be read and were skipped.")
+    typer.echo("Note: unread counts are not recorded by an import, so they are blank.")
+    typer.echo("Run `index update` to load this inventory into the search index.")
 
 
 if __name__ == "__main__":

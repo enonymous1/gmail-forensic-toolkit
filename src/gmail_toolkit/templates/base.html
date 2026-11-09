@@ -103,6 +103,13 @@
   table.labels { font-size: 0.85rem; }
   table.labels thead th { position: sticky; top: 0; z-index: 1; }
   table.labels td.num, table.labels th.num { text-align: right; }
+  /* Sortable tables (labels, senders, brands, filters, calendar):
+     click a header to sort by that column; the arrow shows the
+     direction. The reports grid is paginated, so it sorts
+     server-side instead. */
+  table.sortable th { cursor: pointer; }
+  table.sortable th.sorted-asc::after { content: " ▲"; }
+  table.sortable th.sorted-desc::after { content: " ▼"; }
 </style>
 <script>
   // Apply the saved theme before first paint so the page never flashes
@@ -156,6 +163,53 @@
       apply(next);
     });
     apply(current());
+  })();
+
+  // Sortable tables: click a header to sort by that column, click
+  // again to reverse. A header marked `num` sorts numerically,
+  // anything else sorts case-insensitively by its text. All rows
+  // sort, including ones a filter box has hidden, so clearing the
+  // filter shows the sorted order. Works with or without thead/tbody.
+  (function () {
+    function cellValue(row, index) {
+      var cell = row.cells[index];
+      return cell ? cell.textContent.trim() : "";
+    }
+    document.querySelectorAll("table.sortable").forEach(function (table) {
+      var headerRow = table.tHead ? table.tHead.rows[0] : table.rows[0];
+      if (!headerRow) return;
+      var body = table.tBodies[0] || null;
+      Array.prototype.forEach.call(headerRow.cells, function (th, index) {
+        th.addEventListener("click", function () {
+          var ascending = !th.classList.contains("sorted-asc");
+          Array.prototype.forEach.call(headerRow.cells, function (other) {
+            other.classList.remove("sorted-asc", "sorted-desc");
+          });
+          th.classList.add(ascending ? "sorted-asc" : "sorted-desc");
+          var numeric = th.classList.contains("num");
+          var rows = body
+            ? Array.prototype.slice.call(body.rows)
+            : Array.prototype.slice.call(table.rows, 1);
+          rows.sort(function (a, b) {
+            var va = cellValue(a, index);
+            var vb = cellValue(b, index);
+            var cmp;
+            if (numeric) {
+              cmp =
+                (parseFloat(va.replace(/,/g, "")) || 0) -
+                (parseFloat(vb.replace(/,/g, "")) || 0);
+            } else {
+              cmp = va.toLowerCase().localeCompare(vb.toLowerCase());
+            }
+            return ascending ? cmp : -cmp;
+          });
+          var parent = body || table;
+          rows.forEach(function (row) {
+            parent.appendChild(row);
+          });
+        });
+      });
+    });
   })();
 </script>
 </body>

@@ -5,7 +5,7 @@
 {% if senders %}
 <p class="meta"><span id="sender-count">{{ senders | length }} sender(s)</span></p>
 <input type="search" id="sender-filter" class="labels-filter" placeholder="Filter by sender" aria-label="Filter senders by name">
-<table class="labels">
+<table class="labels sortable">
   <thead><tr><th>Sender</th><th class="num">Reports</th></tr></thead>
   <tbody id="sender-rows">
   {% for sender, count in senders %}

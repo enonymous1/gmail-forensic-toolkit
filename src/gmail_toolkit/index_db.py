@@ -953,6 +953,38 @@ def build_index(
     return {"messages": messages, "labels": labels, "events": events}
 
 
+def _rederive_brands(
+    connection: sqlite3.Connection,
+    brands: dict[str, str] | None,
+) -> int:
+    """Re-derive the brand for rows stored as empty or ``Individual``.
+
+    The manifest only re-parses new or changed reports, so a new
+    brands file would otherwise never reach the rows already in the
+    index. This pass recomputes the brand from each such row's sender
+    via *brands* (explicit mappings win, otherwise the registrable
+    domain, or the sender name for an infrastructure domain) and
+    updates the rows that change. Rows with an explicit brand are
+    untouched, and the brand is not part of the FTS index, so no FTS
+    rebuild follows. Returns the number of rows updated.
+    """
+    brands = load_brands(None) if brands is None else brands
+    rows = connection.execute(
+        "SELECT report_path, sender, brand FROM messages"
+        " WHERE brand = '' OR brand = 'Individual'"
+    ).fetchall()
+    changed = 0
+    for report_path, sender, brand in rows:
+        derived = resolve_brand_from_map(sender, brands)
+        if derived != brand:
+            connection.execute(
+                "UPDATE messages SET brand = ? WHERE report_path = ?",
+                (derived, report_path),
+            )
+            changed += 1
+    return changed
+
+
 def update_index(
     exports_dir: Path | str,
     db_path: Path | str | None = None,
@@ -980,7 +1012,13 @@ def update_index(
         counts = build_index(
             root, db, progress=progress, workers=workers, brands=brands
         )
-        return {"added": counts["messages"], "updated": 0, "removed": 0, **counts}
+        return {
+            "added": counts["messages"],
+            "updated": 0,
+            "removed": 0,
+            "brands": 0,
+            **counts,
+        }
     connection = _connect(db)
     try:
         if not _schema_ok(connection):
@@ -992,6 +1030,7 @@ def update_index(
                 "added": counts["messages"],
                 "updated": 0,
                 "removed": 0,
+                "brands": 0,
                 **counts,
             }
         stored = {
@@ -1032,6 +1071,11 @@ def update_index(
             workers=workers,
             brands=brands,
         )
+        # A new brands file only reaches rows the manifest re-parses,
+        # so re-derive the brand for the rows stored as empty or
+        # Individual — that is how a regenerated brands.json takes
+        # effect without a full rebuild.
+        brands_rederived = _rederive_brands(connection, brands)
         labels, events = _refresh_labels_events(connection, root)
         # The search index is rebuilt, not patched: anything changed
         # makes the old index stale, and a missing or "0" flag means a
@@ -1051,6 +1095,7 @@ def update_index(
         "messages": total,
         "labels": labels,
         "events": events,
+        "brands": brands_rederived,
     }
 
 

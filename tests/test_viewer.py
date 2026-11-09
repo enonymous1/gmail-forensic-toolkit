@@ -366,6 +366,103 @@ def test_reports_index_filters_and_page_clamping(tmp_path: Path) -> None:
     assert b"Page 1 of 2" in response.data
 
 
+def test_reports_sorts_from_index(tmp_path: Path) -> None:
+    import re
+
+    root = _indexed_exports(tmp_path, count=4)
+    client = create_app(root).test_client()
+
+    def subjects(query: dict[str, str]) -> list[int]:
+        response = client.get("/reports", query_string=query)
+        assert response.status_code == 200
+        return [int(match) for match in re.findall(rb"Report (\d{3})", response.data)]
+
+    # Default is newest first.
+    assert subjects({}) == [3, 2, 1, 0]
+    assert subjects({"sort": "date_desc"}) == [3, 2, 1, 0]
+    assert subjects({"sort": "date_asc"}) == [0, 1, 2, 3]
+    assert subjects({"sort": "subject_asc"}) == [0, 1, 2, 3]
+    assert subjects({"sort": "subject_desc"}) == [3, 2, 1, 0]
+    # Brand sorts group by brand, newest first within each brand.
+    assert subjects({"sort": "brand_asc"}) == [2, 0, 3, 1]
+    assert subjects({"sort": "brand_desc"}) == [3, 1, 2, 0]
+    # An unknown sort falls back to the default instead of erroring.
+    assert subjects({"sort": "bogus"}) == [3, 2, 1, 0]
+
+
+def test_reports_sort_pager_preserves_sort(tmp_path: Path) -> None:
+    root = _indexed_exports(tmp_path)
+    client = create_app(root).test_client()
+    response = client.get("/reports", query_string={"sort": "subject_asc", "page": "2"})
+    assert response.status_code == 200
+    assert b"Page 2 of 2" in response.data
+    assert b"Report 100" in response.data
+    assert b"Report 149" in response.data
+    assert b"sort=subject_asc" in response.data
+
+
+def test_reports_sort_arrow_on_active_column(tmp_path: Path) -> None:
+    root = _indexed_exports(tmp_path, count=4)
+    client = create_app(root).test_client()
+    response = client.get("/reports", query_string={"sort": "sender_asc"})
+    assert response.status_code == 200
+    # The active column shows the direction and links to the opposite.
+    assert "Sender ▲".encode() in response.data
+    assert b"sort=sender_desc" in response.data
+    # An inactive column links to its default direction, with no arrow.
+    assert b"sort=date_desc" in response.data
+    assert "Date ▲".encode() not in response.data
+    assert "Date ▼".encode() not in response.data
+
+
+def test_reports_sorts_without_index(exports_dir: Path) -> None:
+    client = create_app(exports_dir).test_client()
+    # Default is newest first: Security alert (Jul 21) before Weekly
+    # newsletter (Jul 20).
+    response = client.get("/reports")
+    assert response.status_code == 200
+    assert response.data.index(b"Security alert") < response.data.index(
+        b"Weekly newsletter"
+    )
+    # Sender ascending puts Another Sender first.
+    response = client.get("/reports", query_string={"sort": "sender_asc"})
+    assert response.data.index(b"Weekly newsletter") < response.data.index(
+        b"Security alert"
+    )
+    # Sender descending puts Fictional Sender first.
+    response = client.get("/reports", query_string={"sort": "sender_desc"})
+    assert response.data.index(b"Security alert") < response.data.index(
+        b"Weekly newsletter"
+    )
+    # Date ascending puts the older report first.
+    response = client.get("/reports", query_string={"sort": "date_asc"})
+    assert response.data.index(b"Weekly newsletter") < response.data.index(
+        b"Security alert"
+    )
+    # An unknown sort falls back to the default.
+    response = client.get("/reports", query_string={"sort": "bogus"})
+    assert response.data.index(b"Security alert") < response.data.index(
+        b"Weekly newsletter"
+    )
+
+
+def test_small_tables_are_sortable(exports_dir: Path) -> None:
+    client = create_app(exports_dir).test_client()
+    for path in ("/labels", "/senders", "/brands"):
+        response = client.get(path)
+        assert response.status_code == 200
+        assert b'class="labels sortable"' in response.data
+    response = client.get("/calendar")
+    assert response.status_code == 200
+    assert b'class="sortable"' in response.data
+    # The reports grid is paginated, so it sorts server-side: its
+    # table carries no sortable class. (The sorter script itself lives
+    # in the base template, so it appears on every page.)
+    response = client.get("/reports")
+    assert b'class="sortable"' not in response.data
+    assert b"table.sortable" in response.data
+
+
 def test_home_counts_from_index(tmp_path: Path) -> None:
     root = _indexed_exports(tmp_path)
     client = create_app(root).test_client()
@@ -472,5 +569,5 @@ def test_labels_page_shows_id_and_unread_when_real(exports_dir: Path) -> None:
     response = create_app(exports_dir).test_client().get("/labels")
     assert response.status_code == 200
     assert b"<th>ID</th>" in response.data
-    assert b"<th>Unread</th>" in response.data
+    assert b'<th class="num">Unread</th>' in response.data
     assert b"Label_1" in response.data

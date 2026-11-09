@@ -213,6 +213,61 @@ def _index_brand_counts_by_count(
     ]
 
 
+_REPORT_SORT_COLUMNS = ("date", "brand", "sender", "subject", "type", "scope")
+
+
+def _resolve_report_sort(sort: str) -> tuple[str, str]:
+    """Validate a ``<column>_<asc|desc>`` sort; return (column, direction).
+
+    Anything unrecognised falls back to date descending. A bare column
+    with no direction sorts date descending, everything else ascending.
+    """
+    column, _, direction = sort.partition("_")
+    if column not in _REPORT_SORT_COLUMNS:
+        return "date", "desc"
+    if direction not in ("asc", "desc"):
+        return column, "desc" if column == "date" else "asc"
+    return column, direction
+
+
+def _report_order(column: str, direction: str, has_epoch: bool) -> str:
+    """SQL ORDER BY fragment for the resolved sort.
+
+    Built only from whitelisted column names and ASC/DESC literals,
+    never from raw user input. The date column is the epoch when the
+    index has it, else the wall-clock string; a non-date sort breaks
+    ties newest-first, then by path, so pagination is stable.
+    """
+    date_col = "date_utc" if has_epoch else "date"
+    order_col = date_col if column == "date" else column
+    order = f"{order_col} {direction.upper()}"
+    if column != "date":
+        order += f", {date_col} DESC"
+    return order + ", report_path"
+
+
+def _sort_reports(
+    reports: list[dict[str, Any]], column: str, direction: str
+) -> list[dict[str, Any]]:
+    """Sort file-scanned reports the way the index sorts them.
+
+    The scan already arrives newest-first with dateless reports last,
+    so date descending is a no-op. Date ascending reverses the dated
+    reports and puts the dateless ones first (SQLite NULLs sort first
+    ascending). Any other column sorts case-sensitively, and the
+    stable sort keeps the newest-first order within equal values.
+    """
+    if column == "date" and direction == "desc":
+        return reports
+    if column == "date":
+        known = [r for r in reports if r["date"] != "Unknown"]
+        unknown = [r for r in reports if r["date"] == "Unknown"]
+        return unknown + list(reversed(known))
+    return sorted(
+        reports, key=lambda r: str(r.get(column, "")), reverse=direction == "desc"
+    )
+
+
 def _index_page(
     connection: sqlite3.Connection,
     has_epoch: bool,
@@ -221,6 +276,8 @@ def _index_page(
     query: str = "",
     sender: str = "",
     page: int = 1,
+    sort_column: str = "date",
+    sort_direction: str = "desc",
 ) -> list[dict[str, Any]]:
     """One page of reports from the index.
 
@@ -233,7 +290,7 @@ def _index_page(
     difference can miss here where the file scan would match.
     """
     where, params = _index_where(brand, query, sender)
-    order = "date_utc DESC, report_path" if has_epoch else "date DESC, report_path"
+    order = _report_order(sort_column, sort_direction, has_epoch)
     offset = (page - 1) * PAGE_SIZE
     rows = connection.execute(
         "SELECT report_path, brand, sender, subject, date, type, scope"
@@ -414,6 +471,9 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
         brand = request.args.get("brand", "").strip()
         sender = request.args.get("sender", "").strip()
         page = _page_number(request.args.get("page", "1"))
+        sort_column, sort_direction = _resolve_report_sort(
+            request.args.get("sort", "date_desc")
+        )
         state = _index_state(root)
         if state is not None:
             connection, has_epoch = state
@@ -437,6 +497,8 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
                     query=query,
                     sender=sender,
                     page=page,
+                    sort_column=sort_column,
+                    sort_direction=sort_direction,
                 )
             finally:
                 connection.close()
@@ -461,6 +523,7 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
                         [r["sender"], r["subject"], r["brand"], r["type"]]
                     ).lower()
                 ]
+            found = _sort_reports(found, sort_column, sort_direction)
             total = len(found)
             total_pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
             page = min(page, total_pages)
@@ -478,6 +541,8 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
             page=page,
             total_pages=total_pages,
             total=total,
+            sort_column=sort_column,
+            sort_direction=sort_direction,
         )
 
     @app.get("/senders")

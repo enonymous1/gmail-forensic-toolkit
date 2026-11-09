@@ -5,7 +5,7 @@
 {% if brands %}
 <p class="meta"><span id="brand-count">{{ brands | length }} brand(s)</span></p>
 <input type="search" id="brand-filter" class="labels-filter" placeholder="Filter by brand" aria-label="Filter brands by name">
-<table class="labels">
+<table class="labels sortable">
   <thead><tr><th>Brand</th><th class="num">Reports</th></tr></thead>
   <tbody id="brand-rows">
   {% for brand, count in brands %}

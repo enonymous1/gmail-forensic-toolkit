@@ -142,7 +142,8 @@ def update(
     typer.echo(
         f"Index updated: {counts['added']} added, {counts['updated']} updated,"
         f" {counts['removed']} removed ({counts['messages']} total),"
-        f" {counts['labels']} label(s), {counts['events']} event(s)."
+        f" {counts['labels']} label(s), {counts['events']} event(s),"
+        f" {counts['brands']} brand(s) re-derived."
     )
 
 

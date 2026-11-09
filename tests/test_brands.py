@@ -85,6 +85,38 @@ def test_index_build_keeps_an_explicit_brand(tmp_path: Path) -> None:
     assert _brand_by_subject(root / "index.db")["Explicit"] == "Example"
 
 
+def test_index_update_rederives_brand_for_individual_rows(tmp_path: Path) -> None:
+    root = _brand_fixture(tmp_path)
+    index_db.build_index(root)
+    # Simulate an index built before derivation existed: the
+    # Slickdeals row is stored as Individual, as its frontmatter says.
+    connection = sqlite3.connect(root / "index.db")
+    connection.execute(
+        "UPDATE messages SET brand = 'Individual' WHERE subject = 'Slickdeals'"
+    )
+    connection.commit()
+    connection.close()
+    # No report changed, so the manifest re-parses nothing — the
+    # re-derivation pass is what restores the brand.
+    counts = index_db.update_index(root)
+    assert counts["brands"] == 1
+    by_subject = _brand_by_subject(root / "index.db")
+    assert by_subject["Slickdeals"] == "Slickdeals"
+    # A generic domain stays Individual, and an explicit brand is untouched.
+    assert by_subject["Personal"] == "Individual"
+    assert by_subject["Explicit"] == "Example"
+
+
+def test_index_update_rederives_brand_from_explicit_map(tmp_path: Path) -> None:
+    root = _brand_fixture(tmp_path)
+    index_db.build_index(root)
+    assert _brand_by_subject(root / "index.db")["Personal"] == "Individual"
+    # An explicit mapping wins over the generic-domain fallback.
+    counts = index_db.update_index(root, brands={"gmail.com": "Personal"})
+    assert counts["brands"] == 1
+    assert _brand_by_subject(root / "index.db")["Personal"] == "Personal"
+
+
 def test_index_update_derives_brand_too(tmp_path: Path) -> None:
     root = _brand_fixture(tmp_path)
     index_db.build_index(root)

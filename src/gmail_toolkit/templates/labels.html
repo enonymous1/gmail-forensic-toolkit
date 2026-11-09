@@ -8,8 +8,8 @@
 {% if labels %}
 <p class="meta"><span id="label-count">{{ labels | length }} label(s)</span></p>
 <input type="search" id="label-filter" class="labels-filter" placeholder="Filter by name" aria-label="Filter labels by name">
-<table class="labels">
-  <thead><tr><th>Name</th>{% if show_id %}<th>ID</th>{% endif %}<th>Type</th><th class="num">Messages</th>{% if show_unread %}<th>Unread</th>{% endif %}</tr></thead>
+<table class="labels sortable">
+  <thead><tr><th>Name</th>{% if show_id %}<th>ID</th>{% endif %}<th>Type</th><th class="num">Messages</th>{% if show_unread %}<th class="num">Unread</th>{% endif %}</tr></thead>
   <tbody id="label-rows">
   {% for label in labels %}
   <tr>

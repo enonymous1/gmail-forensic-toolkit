@@ -4,7 +4,7 @@
 <h1>Calendar</h1>
 {% if calendars %}
 <h2>Calendars</h2>
-<table>
+<table class="sortable">
   <tr><th>Calendar Name</th><th>Calendar ID</th></tr>
   {% for cal in calendars %}
   <tr><td>{{ cal.get('Calendar Name', '') }}</td><td>{{ cal.get('Calendar ID', '') }}</td></tr>
@@ -15,7 +15,7 @@
 {% endif %}
 {% if events %}
 <h2>Events</h2>
-<table>
+<table class="sortable">
   <tr>{% for col in event_columns %}<th>{{ col }}</th>{% endfor %}</tr>
   {% for event in events %}
   <tr>

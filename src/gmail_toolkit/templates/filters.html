@@ -8,7 +8,7 @@
 {% if filters %}
 <p class="meta"><span id="filter-count">{{ filters | length }} filter(s)</span></p>
 <input type="search" id="filter-search" class="labels-filter" placeholder="Filter by criteria or action" aria-label="Filter filters by criteria or action">
-<table class="labels">
+<table class="labels sortable">
   <thead><tr><th>Criteria</th><th>Action</th></tr></thead>
   <tbody id="filter-rows">
   {% for entry in filters %}

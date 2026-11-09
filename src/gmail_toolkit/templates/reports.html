@@ -1,6 +1,16 @@
 {% extends "base.html" %}
 {% block title %}Reports — Gmail Forensic Toolkit{% endblock %}
 {% block body_class %} class="workspace"{% endblock %}
+{% macro sort_link(col, label) -%}
+  {% if sort_column == col %}
+    {% set next_dir = 'asc' if sort_direction == 'desc' else 'desc' %}
+    {% set arrow = '▼' if sort_direction == 'desc' else '▲' %}
+  {% else %}
+    {% set next_dir = 'desc' if col == 'date' else 'asc' %}
+    {% set arrow = '' %}
+  {% endif %}
+  <a href="/reports?q={{ query | urlencode }}&amp;brand={{ brand | urlencode }}{% if sender %}&amp;sender={{ sender | urlencode }}{% endif %}&amp;sort={{ col }}_{{ next_dir }}">{{ label }}{% if arrow %} {{ arrow }}{% endif %}</a>
+{%- endmacro %}
 {% block content %}
 <div class="workspace">
   <aside class="sidebar">
@@ -8,6 +18,7 @@
     <form method="get" action="/reports">
       <input type="search" name="q" value="{{ query }}" placeholder="Search sender, subject, brand, type">
       {% if sender %}<input type="hidden" name="sender" value="{{ sender }}">{% endif %}
+      <input type="hidden" name="sort" value="{{ sort_column }}_{{ sort_direction }}">
       <select name="brand">
         <option value="">All brands</option>
         {% for b in brands %}
@@ -18,9 +29,9 @@
     </form>
     {% if brand_counts %}
     <ul>
-      <li><a href="/reports{% if query %}?q={{ query | urlencode }}{% endif %}"><span>All brands</span><span>{{ grand_total }}</span></a></li>
+      <li><a href="/reports?sort={{ sort_column }}_{{ sort_direction }}{% if query %}&amp;q={{ query | urlencode }}{% endif %}"><span>All brands</span><span>{{ grand_total }}</span></a></li>
       {% for b, count in brand_counts %}
-      <li><a href="/reports?brand={{ b | urlencode }}{% if query %}&amp;q={{ query | urlencode }}{% endif %}"><span>{{ b }}</span><span>{{ count }}</span></a></li>
+      <li><a href="/reports?brand={{ b | urlencode }}{% if query %}&amp;q={{ query | urlencode }}{% endif %}&amp;sort={{ sort_column }}_{{ sort_direction }}"><span>{{ b }}</span><span>{{ count }}</span></a></li>
       {% endfor %}
     </ul>
     {% endif %}
@@ -29,7 +40,14 @@
   <section class="grid-pane" id="grid-pane">
     {% if reports %}
     <table>
-      <thead><tr><th>Date</th><th>Brand</th><th>Sender</th><th>Subject</th><th>Type</th><th>Scope</th></tr></thead>
+      <thead><tr>
+        <th>{{ sort_link('date', 'Date') }}</th>
+        <th>{{ sort_link('brand', 'Brand') }}</th>
+        <th>{{ sort_link('sender', 'Sender') }}</th>
+        <th>{{ sort_link('subject', 'Subject') }}</th>
+        <th>{{ sort_link('type', 'Type') }}</th>
+        <th>{{ sort_link('scope', 'Scope') }}</th>
+      </tr></thead>
       <tbody>
       {% for r in reports %}
       <tr>
@@ -44,9 +62,9 @@
       </tbody>
     </table>
     <p class="meta pager">
-      {% if page > 1 %}<a href="/reports?q={{ query | urlencode }}&amp;brand={{ brand | urlencode }}{% if sender %}&amp;sender={{ sender | urlencode }}{% endif %}&amp;page={{ page - 1 }}">← Previous</a> {% endif %}
+      {% if page > 1 %}<a href="/reports?q={{ query | urlencode }}&amp;brand={{ brand | urlencode }}{% if sender %}&amp;sender={{ sender | urlencode }}{% endif %}&amp;sort={{ sort_column }}_{{ sort_direction }}&amp;page={{ page - 1 }}">← Previous</a> {% endif %}
       Page {{ page }} of {{ total_pages }} — {{ total }} report(s)
-      {% if page < total_pages %} <a href="/reports?q={{ query | urlencode }}&amp;brand={{ brand | urlencode }}{% if sender %}&amp;sender={{ sender | urlencode }}{% endif %}&amp;page={{ page + 1 }}">Next →</a>{% endif %}
+      {% if page < total_pages %} <a href="/reports?q={{ query | urlencode }}&amp;brand={{ brand | urlencode }}{% if sender %}&amp;sender={{ sender | urlencode }}{% endif %}&amp;sort={{ sort_column }}_{{ sort_direction }}&amp;page={{ page + 1 }}">Next →</a>{% endif %}
     </p>
     {% else %}
     <p>No reports match. Try clearing the search, or run an archive first.</p>

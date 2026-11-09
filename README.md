@@ -258,6 +258,11 @@ gmail-toolkit calendar events --all
 # (/senders, /brands) listing every unique sender/brand with its
 # report count, most first; each row links to its reports, and the
 # reports page filters by sender (?sender=) as well as by brand.
+# Click a column header to sort: on /reports the sort runs
+# server-side across the whole index (date, brand, sender, subject,
+# type, scope; the arrow shows the direction, the pager keeps it),
+# and on the labels, senders, brands, filters, and calendar tables
+# it sorts in the browser, with count columns sorting numerically.
 gmail-toolkit serve
 gmail-toolkit serve --exports-dir exports --port 5000
 
@@ -464,11 +469,13 @@ explicit mapping still wins. The five built-in defaults are Google,
 Microsoft, GitHub, Apple, and Amazon. The derivation applies at
 import/archive time (the report's frontmatter Brand and its
 directory), at `organize plan` time (the label path), and at
-`index build`/`index update` time: a report whose frontmatter Brand
-is empty or the `Individual` fallback gets the derived brand in the
-index, so the viewer's brand filter improves for reports imported
-before the derivation existed, without moving any files. Pass a
-brands file with `--brands` on any of those commands.
+index time: `index build` derives it for every report, and
+`index update` derives it for new or changed reports and
+re-derives it for rows stored as empty or `Individual` — so after
+`brands suggest` regenerates `brands.json`, `index update
+--brands brands.json` applies the new mapping to the stored
+brands without moving any files or rebuilding the whole index.
+Pass a brands file with `--brands` on any of those commands.
 
 To glean a brands file from the archive itself, instead of writing
 one by hand:

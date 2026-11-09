@@ -34,6 +34,9 @@ entry holds what is known and what to do about it.
   is definitively server-side for the account. Otherwise retry
   `filters list` later; a 503 is Google's "try again later" and may
   clear on its own. There is no alternative API that lists filters.
+- **Diagnosis:** the scripts in `diagnostics/` isolated it layer by
+  layer (transport, then auth, then the endpoint) — see
+  `diagnostics/README.md` for the sequence and the results.
 
 ## Live operations not yet exercised
 

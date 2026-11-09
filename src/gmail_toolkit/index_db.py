@@ -509,9 +509,14 @@ def _replace_labels_block(frontmatter: str, labels: list[str]) -> str | None:
         # Inline value: the block is just this line.
         end = start + 1
     else:
-        # Block list: the following "- " lines at column 0.
+        # Block list: the following "- " lines at column 0, plus any
+        # indented continuation lines of a multi-line item — a long
+        # double-quoted label wraps onto indented lines, and stopping
+        # at the first one leaves a stray line that breaks the YAML.
         end = start + 1
-        while end < len(lines) and lines[end].startswith("- "):
+        while end < len(lines) and (
+            lines[end].startswith("- ") or lines[end][:1] in (" ", "\t")
+        ):
             end += 1
     block = yaml.safe_dump({"Labels": labels}, sort_keys=False).rstrip("\n")
     return "\n".join([*lines[:start], *block.split("\n"), *lines[end:]])
@@ -523,12 +528,128 @@ def _restore_report(path: Path, original: str) -> None:
         write_text_atomic(path, original)
 
 
+def _repair_one(
+    path: Path, root: Path, dry_run: bool
+) -> tuple[str, dict[str, Any] | None, dict[str, Any] | None]:
+    """Repair one report's Labels; return (outcome, sample, failure).
+
+    *outcome* is "changed", "unchanged", "skipped", or "failed".
+    *sample* is a change record for the first five changes, else None.
+    *failure* is a record with the report path and a reason, else None.
+    A failure restores the original text, so the report is left
+    mangled, never corrupted. This never raises: a single bad report
+    must not kill a worker process.
+    """
+    rel = path.relative_to(root).as_posix()
+    try:
+        return _repair_one_inner(path, root, dry_run)
+    except Exception as exc:  # noqa: BLE001 - a report must not kill the run
+        return (
+            "failed",
+            None,
+            {"report": rel, "reason": f"unexpected error: {type(exc).__name__}"},
+        )
+
+
+def _repair_one_inner(
+    path: Path, root: Path, dry_run: bool
+) -> tuple[str, dict[str, Any] | None, dict[str, Any] | None]:
+    """The per-report repair; see :func:`_repair_one` for the contract."""
+    from .mbox_parser import _unfold_header_value, parse_gmail_labels
+
+    rel = path.relative_to(root).as_posix()
+    try:
+        row, _body = _parse_report_file(path, root)
+        labels = json.loads(row.get("labels", "[]"))
+    except (OSError, ValueError):
+        return "skipped", None, None
+    if not isinstance(labels, list):
+        return "skipped", None, None
+    # A stored label can carry a literal newline from a folded
+    # header (e.g. "Category\n Updates"). Unfold it first, or
+    # the CSV parse below treats the newline as the end of the
+    # record and drops every label after it.
+    unfolded = [_unfold_header_value(str(item)) for item in labels]
+    repaired = parse_gmail_labels(", ".join(unfolded))
+    # A merge (fewer items) means fragments joined back into
+    # whole labels. Otherwise no quoted field was split apart:
+    # either the labels are already correct, or a re-parse would
+    # only split a label on an inner comma or strip its quotes
+    # (joining correct labels does not round-trip through CSV).
+    # Keep the unfolded labels; without this guard a second run
+    # would corrupt what the first run fixed.
+    final = repaired if len(repaired) < len(unfolded) else unfolded
+    if final == labels:
+        return "unchanged", None, None
+    sample = {"report": rel, "old": labels, "new": final}
+    if dry_run:
+        return "changed", sample, None
+    try:
+        original = path.read_text(encoding="utf-8")
+    except OSError:
+        return "skipped", None, None
+    if not original.startswith("---\n"):
+        return "skipped", None, None
+    closing = original.find("\n---\n", 4)
+    if closing == -1:
+        return "skipped", None, None
+    new_frontmatter = _replace_labels_block(original[4:closing], final)
+    if new_frontmatter is None:
+        return "skipped", None, None
+    new_text = original[:4] + new_frontmatter + original[closing:]
+    try:
+        write_text_atomic(path, new_text)
+        check_row, _check_body = _parse_report_file(path, root)
+        check_labels = json.loads(check_row.get("labels", "[]"))
+    except (OSError, ValueError):
+        _restore_report(path, original)
+        return (
+            "failed",
+            None,
+            {
+                "report": rel,
+                "reason": "write or verification read failed",
+            },
+        )
+    if check_labels != final:
+        _restore_report(path, original)
+        return (
+            "failed",
+            None,
+            {
+                "report": rel,
+                "reason": "verification mismatch: re-parsed labels differ",
+            },
+        )
+    return "changed", sample, None
+
+
+def _repair_chunk(
+    job: tuple[list[Path], Path, bool],
+) -> tuple[dict[str, int], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Repair one batch of reports; returns (counts, samples, failures)."""
+    paths, root, dry_run = job
+    counts = {"checked": 0, "changed": 0, "unchanged": 0, "skipped": 0, "failed": 0}
+    samples: list[dict[str, Any]] = []
+    failures: list[dict[str, Any]] = []
+    for path in paths:
+        outcome, sample, failure = _repair_one(path, root, dry_run)
+        counts["checked"] += 1
+        counts[outcome] += 1
+        if sample is not None and len(samples) < 5:
+            samples.append(sample)
+        if failure is not None:
+            failures.append(failure)
+    return counts, samples, failures
+
+
 def repair_report_labels(
     root: Path,
     *,
     dry_run: bool = False,
     limit: int | None = None,
     progress: Callable[[int, int], None] | None = None,
+    workers: int = 1,
 ) -> dict[str, Any]:
     """Repair CSV-mangled Labels in the reports under *root*.
 
@@ -542,100 +663,73 @@ def repair_report_labels(
     verification restores the original text. ``progress`` gets
     ``(done, total)`` once up front and then every 1,000 checked
     reports, so a long run never sits silent. Returns counts plus up
-    to five sample changes (report path, old labels, new labels).
+    to five sample changes (report path, old labels, new labels) and
+    every failed report (path and reason). With ``workers`` > 1 the
+    reports are repaired in worker processes, in batches of
+    ``_PARSE_BATCH``; a pool that cannot be created falls back to
+    sequential repair. A worker failure aborts the run, leaving the
+    repaired prefix in place — the repair is idempotent, so a re-run
+    completes it.
     """
-    from .mbox_parser import _unfold_header_value, parse_gmail_labels
-
     counts = {"checked": 0, "changed": 0, "unchanged": 0, "skipped": 0, "failed": 0}
     samples: list[dict[str, Any]] = []
+    failures: list[dict[str, Any]] = []
     # Materialised once: the total is what makes the progress
     # meaningful, and a limit caps it.
     paths = list(iter_report_paths(root))
-    total = len(paths) if limit is None else min(limit, len(paths))
+    if limit is not None:
+        paths = paths[:limit]
+    total = len(paths)
     if progress is not None:
         progress(0, total)
-    for path in paths:
-        if limit is not None and counts["checked"] >= limit:
-            break
-        counts["checked"] += 1
-        if progress is not None and counts["checked"] % 1000 == 0:
-            progress(counts["checked"], total)
-        try:
-            row, _body = _parse_report_file(path, root)
-            labels = json.loads(row.get("labels", "[]"))
-        except (OSError, ValueError):
-            counts["skipped"] += 1
-            continue
-        if not isinstance(labels, list):
-            counts["skipped"] += 1
-            continue
-        # A stored label can carry a literal newline from a folded
-        # header (e.g. "Category\n Updates"). Unfold it first, or
-        # the CSV parse below treats the newline as the end of the
-        # record and drops every label after it.
-        unfolded = [_unfold_header_value(str(item)) for item in labels]
-        repaired = parse_gmail_labels(", ".join(unfolded))
-        # A merge (fewer items) means fragments joined back into
-        # whole labels. Otherwise no quoted field was split apart:
-        # either the labels are already correct, or a re-parse would
-        # only split a label on an inner comma or strip its quotes
-        # (joining correct labels does not round-trip through CSV).
-        # Keep the unfolded labels; without this guard a second run
-        # would corrupt what the first run fixed.
-        final = repaired if len(repaired) < len(unfolded) else unfolded
-        if final == labels:
-            counts["unchanged"] += 1
-            continue
-        if dry_run:
-            counts["changed"] += 1
+
+    def _merge(
+        chunk_counts: dict[str, int],
+        chunk_samples: list[dict[str, Any]],
+        chunk_failures: list[dict[str, Any]],
+    ) -> None:
+        for key, value in chunk_counts.items():
+            counts[key] += value
+        for sample in chunk_samples:
             if len(samples) < 5:
-                samples.append(
-                    {
-                        "report": path.relative_to(root).as_posix(),
-                        "old": labels,
-                        "new": final,
-                    }
-                )
-            continue
+                samples.append(sample)
+        failures.extend(chunk_failures)
+
+    if workers > 1:
+        pool = None
         try:
-            original = path.read_text(encoding="utf-8")
-        except OSError:
-            counts["skipped"] += 1
-            continue
-        if not original.startswith("---\n"):
-            counts["skipped"] += 1
-            continue
-        closing = original.find("\n---\n", 4)
-        if closing == -1:
-            counts["skipped"] += 1
-            continue
-        new_frontmatter = _replace_labels_block(original[4:closing], final)
-        if new_frontmatter is None:
-            counts["skipped"] += 1
-            continue
-        new_text = original[:4] + new_frontmatter + original[closing:]
-        try:
-            write_text_atomic(path, new_text)
-            check_row, _check_body = _parse_report_file(path, root)
-            check_labels = json.loads(check_row.get("labels", "[]"))
-        except (OSError, ValueError):
-            _restore_report(path, original)
-            counts["failed"] += 1
-            continue
-        if check_labels != final:
-            _restore_report(path, original)
-            counts["failed"] += 1
-            continue
-        counts["changed"] += 1
-        if len(samples) < 5:
-            samples.append(
-                {
-                    "report": path.relative_to(root).as_posix(),
-                    "old": labels,
-                    "new": final,
-                }
-            )
-    return {**counts, "samples": samples}
+            pool = ProcessPoolExecutor(max_workers=workers)
+        except (OSError, RuntimeError):
+            pool = None
+        if pool is not None:
+            with pool:
+                jobs = [
+                    (paths[i : i + _PARSE_BATCH], root, dry_run)
+                    for i in range(0, total, _PARSE_BATCH)
+                ]
+                done = 0
+                reported = 0
+                for chunk_counts, chunk_samples, chunk_failures in pool.map(
+                    _repair_chunk, jobs
+                ):
+                    _merge(chunk_counts, chunk_samples, chunk_failures)
+                    done += chunk_counts["checked"]
+                    if progress is not None and done // 1000 > reported // 1000:
+                        progress(done, total)
+                        reported = done
+            return {**counts, "samples": samples, "failures": failures}
+    done = 0
+    for done, path in enumerate(paths, start=1):
+        outcome, sample, failure = _repair_one(path, root, dry_run)
+        counts["checked"] += 1
+        counts[outcome] += 1
+        if sample is not None and len(samples) < 5:
+            samples.append(sample)
+        if failure is not None:
+            failures.append(failure)
+        if progress is not None and done % 1000 == 0:
+            progress(done, total)
+    return {**counts, "samples": samples, "failures": failures}
 
 
 def _read_events(root: Path) -> list[dict[str, str]]:

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from googleapiclient.errors import HttpError
 from typer.testing import CliRunner
 
@@ -25,6 +27,15 @@ from tests.conftest import FakeCalendarService, FakeService
 from tests.test_index import _make_report
 
 runner = CliRunner()
+
+# Rich splits flag/refusal text with ANSI codes under colour, so
+# raw-output assertions on them must strip ANSI first (see
+# test_index.py, which has its own copy).
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _strip_ansi(text: str) -> str:
+    return _ANSI_RE.sub("", text)
 
 
 def _http_error(status: int) -> HttpError:
@@ -557,3 +568,129 @@ def test_labels_repair_unfolds_folded_labels(tmp_path: Path) -> None:
     result = runner.invoke(app, ["labels", "repair", "--exports-dir", str(root)])
     assert result.exit_code == 0, result.output
     assert "0 changed, 1 unchanged" in result.output
+
+
+def test_labels_repair_reports_failed_paths(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A failed write is recorded with the report path and a reason,
+    and the file is left with its original (mangled) labels."""
+    root = _mangled_reports(tmp_path)
+    before = _report_labels(root)
+
+    def _boom(path: Path, text: str) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(index_db, "write_text_atomic", _boom)
+    result = index_db.repair_report_labels(root)
+    assert result["failed"] == 2
+    assert result["changed"] == 0
+    assert len(result["failures"]) == 2
+    assert {f["report"] for f in result["failures"]} == {
+        "Example/sender_at_example_com/2026-07-21_1000_Report0000.md",
+        "Example/sender_at_example_com/2026-07-21_1000_Report0002.md",
+    }
+    assert all(f["reason"] for f in result["failures"])
+    assert _report_labels(root) == before
+
+
+def test_labels_repair_cli_prints_failed_paths(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The CLI prints each failed report's path and reason."""
+    root = _mangled_reports(tmp_path)
+
+    def _boom(path: Path, text: str) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(index_db, "write_text_atomic", _boom)
+    result = runner.invoke(app, ["labels", "repair", "--exports-dir", str(root)])
+    assert result.exit_code == 0, result.output
+    assert "2 failed" in result.output
+    assert "2026-07-21_1000_Report0000.md" in result.output
+    assert "2026-07-21_1000_Report0002.md" in result.output
+    assert "write or verification read failed" in result.output
+
+
+def _snapshot(root: Path) -> list[tuple[str, str]]:
+    return sorted(
+        (path.relative_to(root).as_posix(), path.read_text(encoding="utf-8"))
+        for path in root.rglob("*.md")
+    )
+
+
+def test_labels_repair_workers_matches_sequential(tmp_path: Path) -> None:
+    """--workers 2 repairs exactly what sequential repair repairs."""
+    root_a = _mangled_reports(tmp_path / "a")
+    root_b = _mangled_reports(tmp_path / "b")
+    result_a = index_db.repair_report_labels(root_a)
+    result_b = index_db.repair_report_labels(root_b, workers=2)
+    assert result_a["changed"] == result_b["changed"] == 2
+    assert result_a["failed"] == result_b["failed"] == 0
+    assert _snapshot(root_a) == _snapshot(root_b)
+
+
+def test_labels_repair_workers_falls_back_when_pool_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A pool that cannot be created falls back to sequential repair."""
+    root = _mangled_reports(tmp_path)
+
+    def _boom(*args: object, **kwargs: object) -> object:
+        raise OSError("no processes")
+
+    monkeypatch.setattr(index_db, "ProcessPoolExecutor", _boom)
+    result = index_db.repair_report_labels(root, workers=4)
+    assert result["changed"] == 2
+    assert result["failed"] == 0
+    assert _report_labels(root)[0][1] == '"Rogers, Inc" <rogers@example.com>'
+
+
+def test_labels_repair_workers_refused_below_one(tmp_path: Path) -> None:
+    """--workers 0 is refused, like --limit 0."""
+    root = _mangled_reports(tmp_path)
+    result = runner.invoke(
+        app, ["labels", "repair", "--exports-dir", str(root), "--workers", "0"]
+    )
+    assert result.exit_code != 0
+    assert "--workers needs at least 1" in _strip_ansi(result.output)
+
+
+def test_labels_repair_multi_line_quoted_label(tmp_path: Path) -> None:
+    """A label that YAML dumps as a multi-line double-quoted scalar
+    (long, quoted, folded) is repaired, not failed: the block splice
+    must consume the item's indented continuation lines, or a stray
+    line breaks the frontmatter and the verification restores it."""
+    root = tmp_path / "exports"
+    sender_dir = ensure_directory(root / "Individual" / "webmaster_at_psx-scene_com")
+    (sender_dir / "2018-01-29_0002_Report.md").write_text(
+        _make_report(
+            sender="Fictional Sender <sender@example.com>",
+            subject="Report 0000",
+            date=datetime(2018, 1, 29, 0, 2, tzinfo=timezone.utc),
+            brand="Individual",
+            body_plain="body 0",
+            message_id="psx-0",
+            labelids=[
+                "Archived",
+                "Opened",
+                "Category Updates",
+                '""PSX-SCENE Forum\n Discussion for Sony PlayStation/'
+                'PsOne/PS2/PS3/PSP/PS VITA""\n <webmaster@psx-scene.com>',
+            ],
+        ),
+        encoding="utf-8",
+    )
+    result = index_db.repair_report_labels(root)
+    assert result["changed"] == 1
+    assert result["failed"] == 0
+    assert result["failures"] == []
+    assert _report_labels(root) == [
+        [
+            "Archived",
+            "Opened",
+            "Category Updates",
+            '""PSX-SCENE Forum Discussion for Sony PlayStation/'
+            'PsOne/PS2/PS3/PSP/PS VITA"" <webmaster@psx-scene.com>',
+        ]
+    ]

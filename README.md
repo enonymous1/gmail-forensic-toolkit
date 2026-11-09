@@ -44,7 +44,12 @@ What it does, in one line each:
   block in each report's frontmatter. It reports progress to stderr
   every 1,000 reports (`--quiet` suppresses it), and unfolds labels
   carrying a folded-header newline (e.g. `Category Updates`) instead
-  of dropping the labels after it.
+  of dropping the labels after it. A failed repair prints the report
+  path and the reason (the original is restored, so the report is
+  left mangled, never corrupted). `--workers N` repairs in N worker
+  processes (default 1 = sequential; measured ~1.3× at 4 workers on
+  a 1.5-CPU box — the file writes are the floor, so more cores help
+  more than more workers past them).
 - **Filters** — export the Gmail filter list. `filters list` writes the
   live response to `exports/filters/filters.json`; each entry carries a
   `criteria` object (from, to, subject, query, ...) and an `action`
@@ -226,6 +231,10 @@ gmail-toolkit labels from-takeout
 # (dry-run first, then index update to load the corrected labels):
 gmail-toolkit labels repair --dry-run
 gmail-toolkit labels repair
+# Faster on a multi-core box (processes, not threads — the GIL means
+# threads would not help); a pool that cannot start falls back to
+# sequential. A failed repair prints the report path and the reason.
+gmail-toolkit labels repair --workers 4
 
 # Filter list (read-only; live only — filters are account settings, not
 # messages, so they are not in a Takeout. Delete credentials/token.json

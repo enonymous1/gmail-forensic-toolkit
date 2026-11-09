@@ -229,6 +229,11 @@ def repair(
         "--limit",
         help="Repair at most N reports (trial on a subset).",
     ),
+    workers: int = typer.Option(
+        1,
+        "--workers",
+        help="Repair in N worker processes (default 1 = sequential).",
+    ),
     quiet: bool = typer.Option(
         False,
         "--quiet",
@@ -248,11 +253,14 @@ def repair(
         raise typer.BadParameter(f"No exports directory: {exports_dir}")
     if limit is not None and limit < 1:
         raise typer.BadParameter("--limit needs at least 1")
+    if workers < 1:
+        raise typer.BadParameter("--workers needs at least 1")
     result = repair_report_labels(
         exports_dir,
         dry_run=dry_run,
         limit=limit,
         progress=None if quiet else _make_repair_progress("Repairing"),
+        workers=workers,
     )
     for sample in result["samples"]:
         typer.echo(f"{sample['report']}:")
@@ -264,6 +272,10 @@ def repair(
         f"{result['unchanged']} unchanged, {result['skipped']} skipped, "
         f"{result['failed']} failed."
     )
+    if result["failures"]:
+        typer.echo(f"\n{len(result['failures'])} failed:")
+        for failure in result["failures"]:
+            typer.echo(f"  {failure['report']}: {failure['reason']}")
     if dry_run:
         typer.echo("Dry run — nothing was written.")
     elif result["changed"]:

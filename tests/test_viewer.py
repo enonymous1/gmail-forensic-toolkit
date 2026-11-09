@@ -51,6 +51,19 @@ Scope: Bulk
 Weekly content.
 """
 
+_REPORT_NO_DATE = """---
+Brand: Example
+Sender: No Date <nodate@example.com>
+ToolkitVersion: 2.3.0
+Subject: 'No date here'
+MessageID: msg-nodate
+Type: Meeting
+Scope: Direct (1:1)
+---
+
+# No date
+"""
+
 
 @pytest.fixture
 def exports_dir(tmp_path: Path) -> Path:
@@ -174,6 +187,99 @@ def test_senders_and_brands_pages_from_index(tmp_path: Path) -> None:
         query_string={"sender": "Fictional Sender <sender@example.com>"},
     )
     assert b"4 report(s)" in response.data
+
+
+def test_dates_page_lists_days_with_counts(exports_dir: Path) -> None:
+    client = create_app(exports_dir).test_client()
+    response = client.get("/dates")
+    assert response.status_code == 200
+    assert b"2026-07-21" in response.data
+    assert b"2026-07-20" in response.data
+    # Newest day first.
+    assert response.data.index(b"2026-07-21") < response.data.index(b"2026-07-20")
+    # Each day links to its reports.
+    assert b'href="/reports?date=2026-07-21"' in response.data
+    assert b'href="/reports?date=2026-07-20"' in response.data
+
+
+def test_dates_page_from_index(tmp_path: Path) -> None:
+    # 30 reports at hourly instants from 2026-07-01 UTC: 24 on the
+    # 1st, 6 on the 2nd.
+    root = _indexed_exports(tmp_path, count=30)
+    client = create_app(root).test_client()
+    response = client.get("/dates")
+    assert response.status_code == 200
+    assert b"2026-07-02" in response.data
+    assert b"2026-07-01" in response.data
+    assert response.data.index(b"2026-07-02") < response.data.index(b"2026-07-01")
+    assert b'<td class="num">24</td>' in response.data
+    assert b'<td class="num">6</td>' in response.data
+
+
+def test_dates_page_undated(tmp_path: Path) -> None:
+    root = tmp_path / "exports"
+    sender_dir = root / "Example" / "sender_at_example_com"
+    sender_dir.mkdir(parents=True)
+    (sender_dir / "2026-07-21_1000_Security.md").write_text(_REPORT_1, encoding="utf-8")
+    (sender_dir / "nodate.md").write_text(_REPORT_NO_DATE, encoding="utf-8")
+    client = create_app(root).test_client()
+    response = client.get("/dates")
+    assert response.status_code == 200
+    assert b"2026-07-21" in response.data
+    assert b"Undated" in response.data
+    # Undated last, and it links to the undated reports.
+    assert response.data.index(b"2026-07-21") < response.data.index(b"Undated")
+    assert b'href="/reports?date=Undated"' in response.data
+    response = client.get("/reports", query_string={"date": "Undated"})
+    assert b"No date here" in response.data
+    assert b"Security alert" not in response.data
+    # Same, index-backed.
+    from gmail_toolkit import index_db
+
+    index_db.build_index(root)
+    response = client.get("/dates")
+    assert response.status_code == 200
+    assert b"Undated" in response.data
+    assert response.data.index(b"2026-07-21") < response.data.index(b"Undated")
+    response = client.get("/reports", query_string={"date": "Undated"})
+    assert b"No date here" in response.data
+    assert b"Security alert" not in response.data
+
+
+def test_reports_date_filter(exports_dir: Path) -> None:
+    client = create_app(exports_dir).test_client()
+    response = client.get("/reports", query_string={"date": "2026-07-21"})
+    assert response.status_code == 200
+    assert b"Security alert" in response.data
+    assert b"Weekly newsletter" not in response.data
+    assert b"1 report(s)" in response.data
+    assert b"on 2026-07-21" in response.data
+    response = client.get("/reports", query_string={"date": "2026-07-20"})
+    assert b"Weekly newsletter" in response.data
+    assert b"Security alert" not in response.data
+
+
+def test_reports_date_filter_from_index(tmp_path: Path) -> None:
+    root = _indexed_exports(tmp_path, count=30)
+    client = create_app(root).test_client()
+    response = client.get("/reports", query_string={"date": "2026-07-02"})
+    assert response.status_code == 200
+    assert b"Report 024" in response.data
+    assert b"Report 000" not in response.data
+    assert b"6 report(s)" in response.data
+    response = client.get("/reports", query_string={"date": "2026-07-01"})
+    assert b"Report 000" in response.data
+    assert b"Report 024" not in response.data
+    assert b"24 report(s)" in response.data
+
+
+def test_home_links_dates(exports_dir: Path) -> None:
+    client = create_app(exports_dir).test_client()
+    response = client.get("/")
+    assert response.status_code == 200
+    assert b'href="/dates"' in response.data
+    assert b"2 day(s)" in response.data
+    assert b"2026-07-20 to 2026-07-21" in response.data
 
 
 def test_viewer_has_dark_mode_toggle(exports_dir: Path) -> None:
@@ -448,7 +554,7 @@ def test_reports_sorts_without_index(exports_dir: Path) -> None:
 
 def test_small_tables_are_sortable(exports_dir: Path) -> None:
     client = create_app(exports_dir).test_client()
-    for path in ("/labels", "/senders", "/brands"):
+    for path in ("/labels", "/senders", "/brands", "/dates"):
         response = client.get(path)
         assert response.status_code == 200
         assert b'class="labels sortable"' in response.data

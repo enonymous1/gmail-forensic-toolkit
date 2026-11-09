@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Dates — Gmail Forensic Toolkit{% endblock %}
+{% block content %}
+<h1>Dates</h1>
+{% if dates %}
+<p class="meta"><span id="date-count">{{ dates | length }} day(s)</span></p>
+<input type="search" id="date-filter" class="labels-filter" placeholder="Filter by date" aria-label="Filter dates by day">
+<table class="labels sortable">
+  <thead><tr><th>Date</th><th class="num">Reports</th></tr></thead>
+  <tbody id="date-rows">
+  {% for day, count in dates %}
+  <tr>
+    <td><a href="/reports?date={{ day | urlencode }}">{{ day }}</a></td>
+    <td class="num">{{ count }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<script>
+  (function () {
+    var input = document.getElementById("date-filter");
+    var rows = document.getElementById("date-rows").rows;
+    var count = document.getElementById("date-count");
+    var total = rows.length;
+    input.addEventListener("input", function () {
+      var query = input.value.toLowerCase();
+      var shown = 0;
+      for (var i = 0; i < rows.length; i++) {
+        var match = rows[i].cells[0].textContent.toLowerCase().indexOf(query) !== -1;
+        rows[i].style.display = match ? "" : "none";
+        if (match) shown++;
+      }
+      count.textContent = query
+        ? shown + " of " + total + " day(s)"
+        : total + " day(s)";
+    });
+  })();
+</script>
+{% else %}
+<p>No dates found. Run an archive or import first.</p>
+{% endif %}
+{% endblock %}

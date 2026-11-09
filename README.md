@@ -259,10 +259,14 @@ gmail-toolkit calendar events --all
 # (/senders, /brands) listing every unique sender/brand with its
 # report count, most first; each row links to its reports, and the
 # reports page filters by sender (?sender=) as well as by brand.
+# A dates page (/dates) lists every day with its report count,
+# newest first (undated reports last); each row links to that day's
+# reports (?date=YYYY-MM-DD, a UTC day from the message instant).
+# The per-day aggregation is the data a timeline view would build on.
 # Click a column header to sort: on /reports the sort runs
 # server-side across the whole index (date, brand, sender, subject,
 # type, scope; the arrow shows the direction, the pager keeps it),
-# and on the labels, senders, brands, filters, and calendar tables
+# and on the labels, senders, brands, dates, filters, and calendar tables
 # it sorts in the browser, with count columns sorting numerically.
 gmail-toolkit serve
 gmail-toolkit serve --exports-dir exports --port 5000

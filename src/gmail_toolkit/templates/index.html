@@ -5,6 +5,7 @@
 <p class="meta">Serving <code>{{ exports_dir }}</code></p>
 <ul>
   <li><a href="/reports">{{ report_count }} report(s)</a> from <a href="/senders">{{ sender_count }} sender(s)</a> across <a href="/brands">{{ brand_count }} brand(s)</a></li>
+  {% if day_count %}<li><a href="/dates">{{ day_count }} day(s)</a>{% if date_range %} — {{ date_range }}{% endif %}</li>{% endif %}
   <li><a href="/labels">{{ label_count }} label(s)</a> in the inventory</li>
   <li><a href="/filters">{{ filter_count }} filter(s)</a> in the filter list</li>
   <li><a href="/calendar">{{ event_count }} calendar event(s)</a> exported</li>

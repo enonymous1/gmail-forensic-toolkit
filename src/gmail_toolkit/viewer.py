@@ -124,10 +124,34 @@ def _page_number(raw: str) -> int:
     return max(page, 1)
 
 
+def _day_expression(has_epoch: bool) -> str:
+    """SQL for the UTC day (``YYYY-MM-DD``) of a message, or ``'Undated'``.
+
+    The epoch when the index has it, else the first ten characters of
+    the wall-clock date string (``'Unknown'`` when there is no date).
+    One expression serves both the dates aggregation and the date
+    filter, so a day clicked on /dates and the same day filtered on
+    /reports always mean the same set of reports.
+    """
+    if has_epoch:
+        return "COALESCE(date(date_utc, 'unixepoch'), 'Undated')"
+    return "COALESCE(NULLIF(substr(date, 1, 10), 'Unknown'), 'Undated')"
+
+
 def _index_where(
-    brand: str = "", query: str = "", sender: str = ""
+    brand: str = "",
+    query: str = "",
+    sender: str = "",
+    date: str = "",
+    *,
+    has_epoch: bool = True,
 ) -> tuple[str, list[Any]]:
-    """The WHERE clause (and params) the brand/sender/search filters share."""
+    """The WHERE clause (and params) the brand/sender/date/search filters share.
+
+    The date filter is a UTC day (``YYYY-MM-DD``) from the epoch when
+    the index has it, else the wall-clock date string; ``Undated``
+    matches reports with no parseable date.
+    """
     conditions: list[str] = []
     params: list[Any] = []
     if brand:
@@ -136,6 +160,9 @@ def _index_where(
     if sender:
         conditions.append("sender = ?")
         params.append(sender)
+    if date:
+        conditions.append(f"{_day_expression(has_epoch)} = ?")
+        params.append(date)
     if query:
         conditions.append(
             "(LOWER(sender) || ' ' || LOWER(subject) || ' ' || LOWER(brand)"
@@ -152,9 +179,11 @@ def _index_total(
     brand: str = "",
     query: str = "",
     sender: str = "",
+    date: str = "",
+    has_epoch: bool = True,
 ) -> int:
     """How many reports the filters match, for pagination."""
-    where, params = _index_where(brand, query, sender)
+    where, params = _index_where(brand, query, sender, date, has_epoch=has_epoch)
     return connection.execute(
         f"SELECT COUNT(*) FROM messages{where}", params
     ).fetchone()[0]
@@ -211,6 +240,52 @@ def _index_brand_counts_by_count(
             " ORDER BY COUNT(*) DESC, brand"
         )
     ]
+
+
+def _index_date_counts(
+    connection: sqlite3.Connection, has_epoch: bool
+) -> list[tuple[str, int]]:
+    """Every day with its report count, for the dates page.
+
+    Newest day first, with undated reports last. The per-day
+    aggregation is the data a timeline view would build on.
+    """
+    day = _day_expression(has_epoch)
+    return [
+        (str(row[0]), int(row[1]))
+        for row in connection.execute(
+            f"SELECT {day} AS report_day, COUNT(*) FROM messages"
+            " GROUP BY report_day ORDER BY report_day = 'Undated',"
+            " report_day DESC"
+        )
+    ]
+
+
+def _scan_date_counts(
+    reports: list[dict[str, Any]],
+) -> list[tuple[str, int]]:
+    """Per-day counts from file-scanned reports (no index).
+
+    The wall-clock date string's date part, newest first, undated
+    last — the same order the index path produces.
+    """
+    counts = Counter(
+        r["date"][:10] if r["date"] != "Unknown" else "Undated" for r in reports
+    )
+    dated = sorted(
+        (item for item in counts.items() if item[0] != "Undated"), reverse=True
+    )
+    return dated + [item for item in counts.items() if item[0] == "Undated"]
+
+
+def _date_range(rows: list[tuple[str, int]]) -> str:
+    """``'oldest to newest'`` for the dated rows, ``''`` when none."""
+    dated = [day for day, _ in rows if day != "Undated"]
+    if not dated:
+        return ""
+    if len(dated) == 1:
+        return dated[0]
+    return f"{dated[-1]} to {dated[0]}"
 
 
 _REPORT_SORT_COLUMNS = ("date", "brand", "sender", "subject", "type", "scope")
@@ -275,6 +350,7 @@ def _index_page(
     brand: str = "",
     query: str = "",
     sender: str = "",
+    date: str = "",
     page: int = 1,
     sort_column: str = "date",
     sort_direction: str = "desc",
@@ -289,7 +365,7 @@ def _index_page(
     runs. SQLite LIKE is ASCII case-insensitive, so a non-ASCII case
     difference can miss here where the file scan would match.
     """
-    where, params = _index_where(brand, query, sender)
+    where, params = _index_where(brand, query, sender, date, has_epoch=has_epoch)
     order = _report_order(sort_column, sort_direction, has_epoch)
     offset = (page - 1) * PAGE_SIZE
     rows = connection.execute(
@@ -444,9 +520,10 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
         _calendars, events = _read_calendar(root)
         state = _index_state(root)
         if state is not None:
-            connection, _has_epoch = state
+            connection, has_epoch = state
             try:
                 report_count, sender_count, brand_count = _index_counts(connection)
+                date_rows = _index_date_counts(connection, has_epoch)
             finally:
                 connection.close()
         else:
@@ -454,12 +531,15 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
             report_count = len(reports)
             sender_count = len({r["sender"] for r in reports if r["sender"]})
             brand_count = len({r["brand"] for r in reports if r["brand"]})
+            date_rows = _scan_date_counts(reports)
         return render_template(
             "index.html",
             exports_dir=str(root),
             report_count=report_count,
             sender_count=sender_count,
             brand_count=brand_count,
+            day_count=len(date_rows),
+            date_range=_date_range(date_rows),
             label_count=len(labels),
             filter_count=len(filters),
             event_count=len(events),
@@ -470,6 +550,7 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
         query = request.args.get("q", "").strip()
         brand = request.args.get("brand", "").strip()
         sender = request.args.get("sender", "").strip()
+        date = request.args.get("date", "").strip()
         page = _page_number(request.args.get("page", "1"))
         sort_column, sort_direction = _resolve_report_sort(
             request.args.get("sort", "date_desc")
@@ -481,7 +562,12 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
                 # Total first, so an out-of-range page clamps to the
                 # last page instead of rendering empty.
                 total = _index_total(
-                    connection, brand=brand, query=query, sender=sender
+                    connection,
+                    brand=brand,
+                    query=query,
+                    sender=sender,
+                    date=date,
+                    has_epoch=has_epoch,
                 )
                 brands = _index_brands(connection)
                 brand_counts = _index_brand_counts(connection)
@@ -496,6 +582,7 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
                     brand=brand,
                     query=query,
                     sender=sender,
+                    date=date,
                     page=page,
                     sort_column=sort_column,
                     sort_direction=sort_direction,
@@ -513,6 +600,11 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
                 found = [r for r in found if r["brand"] == brand]
             if sender:
                 found = [r for r in found if r["sender"] == sender]
+            if date:
+                if date == "Undated":
+                    found = [r for r in found if r["date"] == "Unknown"]
+                else:
+                    found = [r for r in found if r["date"][:10] == date]
             if query:
                 lowered = query.lower()
                 found = [
@@ -538,6 +630,7 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
             query=query,
             brand=brand,
             sender=sender,
+            date=date,
             page=page,
             total_pages=total_pages,
             total=total,
@@ -587,6 +680,24 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
             "brands.html",
             exports_dir=str(root),
             brands=rows,
+        )
+
+    @app.get("/dates")
+    def dates() -> str:
+        """Every day with its report count, newest first (Undated last)."""
+        state = _index_state(root)
+        if state is not None:
+            connection, has_epoch = state
+            try:
+                rows = _index_date_counts(connection, has_epoch)
+            finally:
+                connection.close()
+        else:
+            rows = _scan_date_counts(_list_reports(root))
+        return render_template(
+            "dates.html",
+            exports_dir=str(root),
+            dates=rows,
         )
 
     @app.get("/report/<path:rel>")

@@ -18,6 +18,7 @@ from __future__ import annotations
 import csv
 import json
 import sqlite3
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -156,6 +157,17 @@ def _index_brands(connection: sqlite3.Connection) -> list[str]:
         row[0]
         for row in connection.execute(
             "SELECT DISTINCT brand FROM messages WHERE brand != '' ORDER BY brand"
+        )
+    ]
+
+
+def _index_brand_counts(connection: sqlite3.Connection) -> list[tuple[str, int]]:
+    """Every non-empty brand with its report count, for the sidebar."""
+    return [
+        (str(row[0]), int(row[1]))
+        for row in connection.execute(
+            "SELECT brand, COUNT(*) FROM messages"
+            " WHERE brand != '' GROUP BY brand ORDER BY brand"
         )
     ]
 
@@ -320,6 +332,10 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
                 # last page instead of rendering empty.
                 total = _index_total(connection, brand=brand, query=query)
                 brands = _index_brands(connection)
+                brand_counts = _index_brand_counts(connection)
+                grand_total = connection.execute(
+                    "SELECT COUNT(*) FROM messages"
+                ).fetchone()[0]
                 total_pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
                 page = min(page, total_pages)
                 found = _index_page(
@@ -330,6 +346,10 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
         else:
             found = _list_reports(root)
             brands = sorted({r["brand"] for r in found if r["brand"]})
+            brand_counts = sorted(
+                Counter(r["brand"] for r in found if r["brand"]).items()
+            )
+            grand_total = len(found)
             if brand:
                 found = [r for r in found if r["brand"] == brand]
             if query:
@@ -351,6 +371,8 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
             exports_dir=str(root),
             reports=found,
             brands=brands,
+            brand_counts=brand_counts,
+            grand_total=grand_total,
             query=query,
             brand=brand,
             page=page,
@@ -365,8 +387,15 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
             abort(404)
         frontmatter, body = _parse_frontmatter(path.read_text(encoding="utf-8"))
         html = markdown.markdown(body, extensions=["fenced_code", "tables"])
+        # ?fragment=1 returns just the report (no nav, no note) for the
+        # inspector pane on /reports; the full page is the default.
+        template = (
+            "report_fragment.html"
+            if request.args.get("fragment") == "1"
+            else "report.html"
+        )
         return render_template(
-            "report.html",
+            template,
             exports_dir=str(root),
             rel=rel,
             frontmatter=frontmatter,

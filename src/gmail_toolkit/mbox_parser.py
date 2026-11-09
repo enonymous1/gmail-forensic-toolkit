@@ -21,6 +21,8 @@ Deliberate differences from the explorer:
 
 from __future__ import annotations
 
+import csv
+import io
 import mailbox
 import re
 import warnings
@@ -193,11 +195,32 @@ def html_to_text(html: str) -> str:
     return " ".join(text.split())
 
 
+def parse_gmail_labels(raw: str) -> list[str]:
+    """Split an ``X-Gmail-Labels`` header value into label names.
+
+    Gmail CSV-quotes a label that contains a comma or a double-quote
+    (wrapping it in quotes and doubling inner quotes), so a naive
+    split on "," breaks such a label into fragments and leaves the
+    escape quotes in place — a sender-style label like
+    ``"Rogers, Inc" <rogers@example.com>`` came out as three
+    fragments starting with three double-quotes. Parse the header as
+    one CSV record instead (``skipinitialspace``, because Gmail
+    separates fields with ", "). A header the CSV reader rejects
+    falls back to the plain split.
+    """
+    if not raw.strip():
+        return []
+    try:
+        labels = next(csv.reader(io.StringIO(raw), skipinitialspace=True))
+    except csv.Error:
+        labels = raw.split(",")
+    return [label.strip() for label in labels if label.strip()]
+
+
 def parse_message(msg: Message) -> ParsedMboxMessage:
     """Parse one ``email.message.Message`` into a ``ParsedMboxMessage``."""
     raw_headers = "\n".join(f"{k}: {v}" for k, v in msg.items())
-    labels_raw = decode_header_value(msg.get("X-Gmail-Labels", ""))
-    labels = [p.strip() for p in labels_raw.split(",") if p.strip()]
+    labels = parse_gmail_labels(decode_header_value(msg.get("X-Gmail-Labels", "")))
     date_header = msg.get("Date", "") or ""
     date = parse_date_header(date_header)
     # No fallback to "now": a missing or unparseable Date stays unknown

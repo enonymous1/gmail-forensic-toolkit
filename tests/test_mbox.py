@@ -376,6 +376,41 @@ def test_parser_keeps_threading_and_auth_headers() -> None:
     assert parsed.headers["authentication-results"] == "example.com; spf=pass dkim=pass"
 
 
+def test_gmail_labels_csv_quoted_with_comma() -> None:
+    # Gmail CSV-quotes a label containing a comma or a double-quote.
+    # A naive split on "," broke a sender-style label into fragments
+    # starting with three double-quotes (seen on the labels page).
+    from gmail_toolkit.mbox_parser import parse_gmail_labels
+
+    header = 'INBOX, """Rogers, Inc"" <rogers@example.com>", "Work, Personal", SENT'
+    assert parse_gmail_labels(header) == [
+        "INBOX",
+        '"Rogers, Inc" <rogers@example.com>',
+        "Work, Personal",
+        "SENT",
+    ]
+    assert parse_gmail_labels("INBOX, SENT, Work") == ["INBOX", "SENT", "Work"]
+    assert parse_gmail_labels("") == []
+    assert parse_gmail_labels("   ") == []
+
+
+def test_parser_carries_csv_quoted_labels() -> None:
+    msg = message_from_string(
+        "From: Rogers, Inc <rogers@example.com>\n"
+        "Subject: hello\n"
+        "Date: Tue, 21 Jul 2026 10:00:00 -0400\n"
+        'X-Gmail-Labels: INBOX, """Rogers, Inc"" <rogers@example.com>", SENT\n'
+        "\n"
+        "Body.\n"
+    )
+    parsed = mbox_module.parse_message(msg)
+    assert parsed.headers["labelids"] == [
+        "INBOX",
+        '"Rogers, Inc" <rogers@example.com>',
+        "SENT",
+    ]
+
+
 def test_imported_report_carries_full_fidelity_frontmatter(
     tmp_path: Path,
 ) -> None:

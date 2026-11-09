@@ -106,6 +106,7 @@ from ..mbox_parser import (
     decode_header_value,
     decode_payload,
     iter_mbox,
+    parse_gmail_labels,
     parse_message,
 )
 from ..parallel_import import import_parallel
@@ -1006,8 +1007,7 @@ def _summarize_shallow(msg: Message) -> _MessageSummary:
     sender = _format_addresses(msg.get("From"))
     date_header = msg.get("Date", "") or ""
     date = parse_date_header(date_header)
-    labels_raw = decode_header_value(msg.get("X-Gmail-Labels", ""))
-    labels = [p.strip() for p in labels_raw.split(",") if p.strip()]
+    labels = parse_gmail_labels(decode_header_value(msg.get("X-Gmail-Labels", "")))
     attach_files = 0
     attach_bytes = 0
     leaves = list(msg.walk()) if msg.is_multipart() else [msg]

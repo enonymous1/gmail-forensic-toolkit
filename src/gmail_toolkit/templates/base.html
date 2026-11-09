@@ -70,7 +70,7 @@
   nav a { margin-right: 1rem; color: var(--link); }
   a { color: var(--link); }
   table { border-collapse: collapse; width: 100%; }
-  th, td { border: 1px solid var(--border); padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; }
+  th, td { border: 1px solid var(--border); padding: 0.25rem 0.4rem; text-align: left; vertical-align: top; }
   th { background: var(--th-bg); }
   .note { background: var(--note-bg); border: 1px solid var(--note-border); padding: 0.6rem 1rem; }
   .warning { background: var(--warn-bg); border: 1px solid var(--warn-border); padding: 0.6rem 1rem; }
@@ -79,6 +79,22 @@
   pre { padding: 1rem; overflow-x: auto; }
   blockquote { border-left: 3px solid var(--border); margin-left: 0; padding-left: 1rem; color: var(--quote-fg); }
   #theme-toggle { float: right; font: inherit; color: var(--fg); background: var(--pre-bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.15rem 0.5rem; cursor: pointer; }
+  /* Three-pane workspace (reports page): full-height, full-width. */
+  body.workspace { display: flex; flex-direction: column; height: 100vh; max-width: none; margin: 0; padding: 0 0.5rem; }
+  body.workspace .note { margin: 0.5rem 0; }
+  .workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: 220px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 5px minmax(0, 1fr); }
+  .workspace .sidebar { grid-column: 1; grid-row: 1 / 4; overflow: auto; border-right: 1px solid var(--border); padding-right: 0.75rem; }
+  .workspace .sidebar input, .workspace .sidebar select { width: 100%; box-sizing: border-box; margin-bottom: 0.3rem; }
+  .workspace .sidebar ul { list-style: none; margin: 0.5rem 0; padding: 0; }
+  .workspace .sidebar li a { display: flex; justify-content: space-between; padding: 0.15rem 0; }
+  .workspace .grid-pane { grid-column: 2; grid-row: 1; overflow: auto; min-height: 0; padding-left: 0.75rem; }
+  .workspace .grid-pane table { font-size: 0.85rem; }
+  .workspace .grid-pane thead th { position: sticky; top: 0; z-index: 1; }
+  .workspace .grid-pane tr.selected td { background: var(--th-bg); }
+  .workspace .grid-pane .pager { position: sticky; bottom: 0; background: var(--bg); padding: 0.4rem 0; }
+  .workspace .divider { grid-column: 2; grid-row: 2; cursor: row-resize; background: var(--border); }
+  .workspace .divider:hover { background: var(--link); }
+  .workspace .inspector { grid-column: 2; grid-row: 3; overflow: auto; min-height: 0; padding-left: 0.75rem; border-top: 1px solid var(--border); }
 </style>
 <script>
   // Apply the saved theme before first paint so the page never flashes
@@ -92,7 +108,7 @@
   } catch (e) { /* private mode: system preference applies */ }
 </script>
 </head>
-<body>
+<body{% block body_class %}{% endblock %}>
 <nav>
   <a href="/">Home</a>
   <a href="/reports">Reports</a>

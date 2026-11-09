@@ -241,7 +241,11 @@ final summary stays on stdout. Duplicates are
 skipped by Message-ID header, including messages
 already imported by an earlier run, and messages without a Message-ID
 get a deterministic `mbox-<hash>` id so re-runs dedupe them too. A
-malformed message is counted and skipped, never fatal. Attachment
+malformed message is counted and skipped, never fatal. Labels come
+from each message's `X-Gmail-Labels` header, parsed as one CSV record
+— Gmail quotes a label containing a comma or a double-quote, so a
+plain split on commas used to break sender-style labels into
+fragments. Attachment
 bytes are never extracted; only filename, type, and size are recorded
 in the report. No `SourceFiles/` cache is written: the `.mbox` file
 itself is the source of truth, so re-importing is the rebuild path and
@@ -550,6 +554,16 @@ for now).
 Routes: home counts, `/reports` with search and brand filter, one
 report rendered as HTML plus a raw-Markdown view, `/labels` for the
 label inventory, and `/calendar` for calendars and exported events.
+It follows your system light/dark setting; the Theme button in the
+nav overrides it (System / Dark / Light, remembered per browser).
+
+`/reports` is a three-pane workspace: a sidebar with the search and
+brand filter plus a brand list with report counts, a dense grid of
+the current page (100 rows, newest first, sticky headers), and an
+inspector below it. Clicking a report loads it into the inspector
+without leaving the page (the link still opens the full report page
+when JavaScript is off); the divider between grid and inspector
+drags to resize the split.
 
 When `exports/index.db` exists, the viewer reads the report list
 from it instead of scanning every report file: home counts and

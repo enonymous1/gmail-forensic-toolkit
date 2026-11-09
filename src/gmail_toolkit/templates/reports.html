@@ -1,37 +1,105 @@
 {% extends "base.html" %}
 {% block title %}Reports — Gmail Forensic Toolkit{% endblock %}
+{% block body_class %} class="workspace"{% endblock %}
 {% block content %}
-<h1>Reports</h1>
-<form method="get" action="/reports">
-  <input type="search" name="q" value="{{ query }}" placeholder="Search sender, subject, brand, type">
-  <select name="brand">
-    <option value="">All brands</option>
-    {% for b in brands %}
-    <option value="{{ b }}" {% if b == brand %}selected{% endif %}>{{ b }}</option>
-    {% endfor %}
-  </select>
-  <button type="submit">Filter</button>
-</form>
-{% if reports %}
-<table>
-  <tr><th>Date</th><th>Brand</th><th>Sender</th><th>Subject</th><th>Type</th><th>Scope</th></tr>
-  {% for r in reports %}
-  <tr>
-    <td>{{ r.date }}</td>
-    <td>{{ r.brand }}</td>
-    <td>{{ r.sender }}</td>
-    <td><a href="/report/{{ r.rel }}">{{ r.subject or r.rel }}</a></td>
-    <td>{{ r.type }}</td>
-    <td>{{ r.scope }}</td>
-  </tr>
-  {% endfor %}
-</table>
-<p class="meta">
-  {% if page > 1 %}<a href="/reports?q={{ query | urlencode }}&amp;brand={{ brand | urlencode }}&amp;page={{ page - 1 }}">← Previous</a> {% endif %}
-  Page {{ page }} of {{ total_pages }} — {{ total }} report(s)
-  {% if page < total_pages %} <a href="/reports?q={{ query | urlencode }}&amp;brand={{ brand | urlencode }}&amp;page={{ page + 1 }}">Next →</a>{% endif %}
-</p>
-{% else %}
-<p>No reports match. Try clearing the search, or run an archive first.</p>
-{% endif %}
+<div class="workspace">
+  <aside class="sidebar">
+    <h2>Reports</h2>
+    <form method="get" action="/reports">
+      <input type="search" name="q" value="{{ query }}" placeholder="Search sender, subject, brand, type">
+      <select name="brand">
+        <option value="">All brands</option>
+        {% for b in brands %}
+        <option value="{{ b }}" {% if b == brand %}selected{% endif %}>{{ b }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit">Filter</button>
+    </form>
+    {% if brand_counts %}
+    <ul>
+      <li><a href="/reports{% if query %}?q={{ query | urlencode }}{% endif %}"><span>All brands</span><span>{{ grand_total }}</span></a></li>
+      {% for b, count in brand_counts %}
+      <li><a href="/reports?brand={{ b | urlencode }}{% if query %}&amp;q={{ query | urlencode }}{% endif %}"><span>{{ b }}</span><span>{{ count }}</span></a></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    <p class="meta">{{ total }} report(s){% if brand %} in {{ brand }}{% endif %}{% if query %} matching &ldquo;{{ query }}&rdquo;{% endif %}</p>
+  </aside>
+  <section class="grid-pane" id="grid-pane">
+    {% if reports %}
+    <table>
+      <thead><tr><th>Date</th><th>Brand</th><th>Sender</th><th>Subject</th><th>Type</th><th>Scope</th></tr></thead>
+      <tbody>
+      {% for r in reports %}
+      <tr>
+        <td>{{ r.date }}</td>
+        <td>{{ r.brand }}</td>
+        <td>{{ r.sender }}</td>
+        <td><a href="/report/{{ r.rel }}" data-report="{{ r.rel }}">{{ r.subject or r.rel }}</a></td>
+        <td>{{ r.type }}</td>
+        <td>{{ r.scope }}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p class="meta pager">
+      {% if page > 1 %}<a href="/reports?q={{ query | urlencode }}&amp;brand={{ brand | urlencode }}&amp;page={{ page - 1 }}">← Previous</a> {% endif %}
+      Page {{ page }} of {{ total_pages }} — {{ total }} report(s)
+      {% if page < total_pages %} <a href="/reports?q={{ query | urlencode }}&amp;brand={{ brand | urlencode }}&amp;page={{ page + 1 }}">Next →</a>{% endif %}
+    </p>
+    {% else %}
+    <p>No reports match. Try clearing the search, or run an archive first.</p>
+    {% endif %}
+  </section>
+  <div class="divider" id="pane-divider" title="Drag to resize"></div>
+  <section class="inspector" id="inspector">
+    <p class="meta">Select a report in the grid above to inspect it here.</p>
+  </section>
+</div>
+<script>
+  (function () {
+    var grid = document.getElementById("grid-pane");
+    var inspector = document.getElementById("inspector");
+    var divider = document.getElementById("pane-divider");
+    // Inspector: load the report fragment into the bottom pane instead
+    // of navigating away. Without JS the link is a normal page load.
+    grid.addEventListener("click", function (event) {
+      var link = event.target.closest("a[data-report]");
+      if (!link) return;
+      event.preventDefault();
+      grid.querySelectorAll("tr.selected").forEach(function (row) {
+        row.classList.remove("selected");
+      });
+      var row = link.closest("tr");
+      if (row) row.classList.add("selected");
+      fetch(link.href + "?fragment=1")
+        .then(function (response) {
+          if (!response.ok) throw new Error("not found");
+          return response.text();
+        })
+        .then(function (html) { inspector.innerHTML = html; })
+        .catch(function () { window.location.href = link.href; });
+    });
+    // Divider: drag to resize the grid / inspector split.
+    divider.addEventListener("pointerdown", function (start) {
+      start.preventDefault();
+      var workspace = divider.parentElement;
+      var startY = start.clientY;
+      var topHeight = grid.getBoundingClientRect().height;
+      var bottomHeight = inspector.getBoundingClientRect().height;
+      function onMove(event) {
+        var delta = event.clientY - startY;
+        var top = Math.max(80, topHeight + delta);
+        var bottom = Math.max(80, bottomHeight - delta);
+        workspace.style.gridTemplateRows = top + "px 5px " + bottom + "px";
+      }
+      function onUp() {
+        document.removeEventListener("pointermove", onMove);
+        document.removeEventListener("pointerup", onUp);
+      }
+      document.addEventListener("pointermove", onMove);
+      document.addEventListener("pointerup", onUp);
+    });
+  })();
+</script>
 {% endblock %}

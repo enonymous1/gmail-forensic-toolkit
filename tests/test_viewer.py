@@ -138,6 +138,36 @@ def test_reports_list_search_and_brand_filter(exports_dir: Path) -> None:
     assert response.data.index(b"Security alert") < response.data.index(
         b"Weekly newsletter"
     )
+
+
+def test_reports_workspace_layout(exports_dir: Path) -> None:
+    client = create_app(exports_dir).test_client()
+    html = client.get("/reports").get_data(as_text=True)
+    # Three panes: sidebar, grid, inspector, with a drag divider.
+    assert 'class="workspace"' in html
+    assert 'id="inspector"' in html
+    assert 'id="pane-divider"' in html
+    # Rows link into the inspector via data-report, not just navigation.
+    assert "data-report" in html
+    # Sidebar brand list carries counts (the fixture has 1 Example, 1 Other,
+    # 2 reports total).
+    assert "Example" in html
+    assert "<span>1</span>" in html
+    assert "<span>2</span>" in html
+
+
+def test_report_fragment_has_no_chrome(exports_dir: Path) -> None:
+    client = create_app(exports_dir).test_client()
+    rel = "Example/sender_at_example_com/2026-07-21_1000_Security.md"
+    fragment = client.get(f"/report/{rel}?fragment=1").get_data(as_text=True)
+    assert "Security alert" in fragment
+    assert "theme-toggle" not in fragment
+    assert "Read-only viewer" not in fragment
+    assert "Open full page" in fragment
+    # The full page still carries the chrome.
+    full = client.get(f"/report/{rel}").get_data(as_text=True)
+    assert "theme-toggle" in full
+    assert "Security alert" in full
     response = client.get("/reports", query_string={"q": "newsletter"})
     assert b"Weekly newsletter" in response.data
     assert b"Security alert" not in response.data

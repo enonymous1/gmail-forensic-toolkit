@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.25.0. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.26.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -112,7 +112,11 @@ gmail-toolkit index stats
 
 The viewer opens at `http://127.0.0.1:5000` with home counts, a
 searchable report list, per-report HTML, and the label and calendar
-views. The index (`exports/index.db`) is a derived cache over the
+views. `/reports` is a three-pane workspace — sidebar with the brand
+list and counts, a dense grid, and an inspector below it that loads
+a clicked report without leaving the page; the divider between grid
+and inspector drags to resize. It follows your system light/dark
+setting, with a Theme button in the nav to override it. The index (`exports/index.db`) is a derived cache over the
 reports — brand, sender, subject, body, recipients, Takeout labels,
 threading and authentication headers, attachment info, the `.eml`
 catalog, and the structured indicators — searchable with FTS5, and

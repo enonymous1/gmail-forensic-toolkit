@@ -58,6 +58,7 @@ import re
 import sqlite3
 from collections import Counter
 from collections.abc import Callable
+from concurrent.futures import ProcessPoolExecutor
 from email.utils import getaddresses
 from pathlib import Path
 from typing import Any
@@ -72,6 +73,14 @@ SCHEMA_VERSION = "6"
 # Progress is reported every this many parsed reports, matching the
 # mbox import's cadence. The callback gets (done, total).
 _PROGRESS_EVERY = 1000
+
+# The index is committed every this many written reports, not just
+# once at the end, so a killed build leaves a valid partial database
+# that `index update` can complete (it treats missing reports as added).
+_COMMIT_EVERY = 1000
+
+# Reports are parsed in batches of this many when workers are used.
+_PARSE_BATCH = 200
 
 _TRACKING_RE = re.compile(r"Pixels:\s*(\d+),\s*Links:\s*(\d+)")
 
@@ -480,17 +489,88 @@ def _require_exports_dir(exports_dir: Path | str) -> Path:
     return root
 
 
+def _parse_report_batch(
+    job: tuple[list[Path], Path],
+) -> list[tuple[dict[str, Any], str]]:
+    """Parse one batch of reports (worker entry point for parallel builds).
+
+    Module-level so it is picklable for the process pool (spawn on
+    Windows re-imports this module in each worker).
+    """
+    batch, root = job
+    return [_parse_report_file(path, root) for path in batch]
+
+
+def _index_paths(
+    connection: sqlite3.Connection,
+    paths: list[Path],
+    root: Path,
+    *,
+    progress: Callable[[int, int], None] | None = None,
+    workers: int = 1,
+) -> int:
+    """Parse *paths* and write them to *connection*, in file order.
+
+    ``progress`` gets ``(done, total)`` once up front and then every
+    1,000 written reports. The database is committed every 1,000
+    written reports (see ``_COMMIT_EVERY``), so a killed run leaves a
+    valid partial index that ``index update`` can complete — the
+    caller still commits at the end for the final interval. With
+    ``workers`` > 1, parsing runs in worker processes while this
+    process writes (SQLite has a single writer); a pool that cannot
+    be created falls back to sequential parsing. A worker failure
+    aborts the run, leaving the committed prefix in place.
+    """
+    total = len(paths)
+    if progress is not None:
+        progress(0, total)
+    written = 0
+
+    def _write(parsed: list[tuple[dict[str, Any], str]]) -> None:
+        nonlocal written
+        for row, body in parsed:
+            _write_message(connection, row, body)
+            written += 1
+            if progress is not None and written % _PROGRESS_EVERY == 0:
+                progress(written, total)
+            if written % _COMMIT_EVERY == 0:
+                connection.commit()
+
+    if workers > 1:
+        pool = None
+        try:
+            pool = ProcessPoolExecutor(max_workers=workers)
+        except (OSError, RuntimeError):
+            pool = None
+        if pool is not None:
+            with pool:
+                jobs = [
+                    (paths[i : i + _PARSE_BATCH], root)
+                    for i in range(0, total, _PARSE_BATCH)
+                ]
+                for batch_rows in pool.map(_parse_report_batch, jobs):
+                    _write(batch_rows)
+            return written
+    for path in paths:
+        _write([_parse_report_file(path, root)])
+    return written
+
+
 def build_index(
     exports_dir: Path | str,
     db_path: Path | str | None = None,
     *,
     progress: Callable[[int, int], None] | None = None,
+    workers: int = 1,
 ) -> dict[str, int]:
     """Full rebuild: drop every table and re-index all of ``exports/``.
 
     ``progress``, when given, is called with ``(done, total)`` once
     up front (so the caller can show the scale immediately) and then
-    every 1,000 parsed reports.
+    every 1,000 written reports. With ``workers`` > 1, parsing runs
+    in worker processes while this process writes. The database is
+    committed every 1,000 reports, so a killed build leaves a valid
+    partial index that ``index update`` can complete.
     """
     root = _require_exports_dir(exports_dir)
     db = Path(db_path) if db_path is not None else default_db_path(root)
@@ -509,16 +589,9 @@ def build_index(
         # Materialised once: the total is what makes the progress
         # meaningful (a count alone does not say how far along it is).
         paths = list(iter_report_paths(root))
-        total = len(paths)
-        if progress is not None:
-            progress(0, total)
-        messages = 0
-        for path in paths:
-            row, body = _parse_report_file(path, root)
-            _write_message(connection, row, body)
-            messages += 1
-            if progress is not None and messages % _PROGRESS_EVERY == 0:
-                progress(messages, total)
+        messages = _index_paths(
+            connection, paths, root, progress=progress, workers=workers
+        )
         labels, events = _refresh_labels_events(connection, root)
         connection.commit()
     finally:
@@ -531,6 +604,7 @@ def update_index(
     db_path: Path | str | None = None,
     *,
     progress: Callable[[int, int], None] | None = None,
+    workers: int = 1,
 ) -> dict[str, int]:
     """Manifest-checked update: re-parse only new, changed, or gone files.
 
@@ -543,17 +617,18 @@ def update_index(
     front and then every 1,000 parsed reports, where ``total`` is the
     number of reports that actually need parsing (added + updated) —
     the manifest stat walk and the deletions are fast and unreported.
+    ``workers`` parallelises the parsing the same way as the build.
     """
     root = _require_exports_dir(exports_dir)
     db = Path(db_path) if db_path is not None else default_db_path(root)
     if not db.exists():
-        counts = build_index(root, db, progress=progress)
+        counts = build_index(root, db, progress=progress, workers=workers)
         return {"added": counts["messages"], "updated": 0, "removed": 0, **counts}
     connection = _connect(db)
     try:
         if not _schema_ok(connection):
             connection.close()
-            counts = build_index(root, db, progress=progress)
+            counts = build_index(root, db, progress=progress, workers=workers)
             return {
                 "added": counts["messages"],
                 "updated": 0,
@@ -592,20 +667,15 @@ def update_index(
             for report_path, (mtime, size) in current.items()
             if report_path not in stored or stored[report_path] != (mtime, size)
         ]
-        total_to_parse = len(to_parse)
-        if progress is not None:
-            progress(0, total_to_parse)
-        added = updated = 0
-        for report_path in to_parse:
-            row, body = _parse_report_file(root / report_path, root)
-            _write_message(connection, row, body)
-            if report_path not in stored:
-                added += 1
-            else:
-                updated += 1
-            parsed = added + updated
-            if progress is not None and parsed % _PROGRESS_EVERY == 0:
-                progress(parsed, total_to_parse)
+        added = sum(1 for report_path in to_parse if report_path not in stored)
+        updated = len(to_parse) - added
+        _index_paths(
+            connection,
+            [root / report_path for report_path in to_parse],
+            root,
+            progress=progress,
+            workers=workers,
+        )
         labels, events = _refresh_labels_events(connection, root)
         connection.commit()
         total = connection.execute("SELECT COUNT(*) FROM messages").fetchone()[0]

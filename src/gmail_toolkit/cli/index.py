@@ -66,14 +66,22 @@ def build(
     quiet: bool = typer.Option(
         False, "--quiet", help="Suppress progress output (the summary still prints)."
     ),
+    workers: int = typer.Option(
+        1,
+        "--workers",
+        help="Processes to parse reports with (1 = sequential).",
+    ),
 ) -> None:
     """Full rebuild of the index from all of ``exports/``."""
+    if workers < 1:
+        raise typer.BadParameter("--workers needs at least 1")
     db_path = _resolve_db(exports_dir, db)
     try:
         counts = build_index(
             exports_dir,
             db_path,
             progress=None if quiet else _make_index_progress("Indexing"),
+            workers=workers,
         )
     except (FileNotFoundError, sqlite3.OperationalError) as exc:
         _handle_db_error(exc)
@@ -95,17 +103,25 @@ def update(
     quiet: bool = typer.Option(
         False, "--quiet", help="Suppress progress output (the summary still prints)."
     ),
+    workers: int = typer.Option(
+        1,
+        "--workers",
+        help="Processes to parse reports with (1 = sequential).",
+    ),
 ) -> None:
     """Incremental update: re-parse only new, changed, or gone reports.
 
     With no database yet this is a full build.
     """
+    if workers < 1:
+        raise typer.BadParameter("--workers needs at least 1")
     db_path = _resolve_db(exports_dir, db)
     try:
         counts = update_index(
             exports_dir,
             db_path,
             progress=None if quiet else _make_index_progress("Updating"),
+            workers=workers,
         )
     except (FileNotFoundError, sqlite3.OperationalError) as exc:
         _handle_db_error(exc)

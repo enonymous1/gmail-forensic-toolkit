@@ -458,7 +458,12 @@ the reports it actually has to re-parse, and `--quiet` suppresses it
 on both. Frontmatter is parsed with PyYAML's C loader when libyaml is
 present (the normal case, including the Windows wheels), falling back
 to the pure-Python loader otherwise — the index it builds is identical
-either way. `index search <terms>` searches it
+either way. With `--workers N`, report parsing runs in N processes
+while one process writes (SQLite has a single writer); measured ~1.2×
+with 4 workers on small reports, less when bodies are large, since the
+write side dominates. The database is committed every 1,000 reports,
+so a build killed part-way leaves a valid partial index — run
+`index update` to complete it. `index search <terms>` searches it
 (terms are ANDed; FTS operators in the query are dropped, not
 interpreted), with `--brand`, `--sender`, `--domain`, `--ip`, `--url`,
 `--hash`, `--tag`, `--participant`, `--label`, and `--limit` filters.

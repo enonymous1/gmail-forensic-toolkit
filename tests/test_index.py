@@ -680,3 +680,88 @@ def test_build_index_c_loader_matches_safe_load(
     monkeypatch.setattr(index_db, "_yaml_load", yaml.safe_load)
     index_db.build_index(root, root / "py.db")
     assert _index_dump(root / "c.db") == _index_dump(root / "py.db")
+
+
+def test_build_index_parallel_matches_sequential(tmp_path: Path) -> None:
+    root = _many_reports(tmp_path, 2500)
+    calls: list[tuple[int, int]] = []
+    counts = index_db.build_index(
+        root,
+        root / "par.db",
+        progress=lambda done, total: calls.append((done, total)),
+        workers=2,
+    )
+    assert counts["messages"] == 2500
+    assert calls == [(0, 2500), (1000, 2500), (2000, 2500)]
+    index_db.build_index(root, root / "seq.db")
+    assert _index_dump(root / "par.db") == _index_dump(root / "seq.db")
+
+
+def test_build_index_parallel_pool_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _many_reports(tmp_path, 500)
+
+    def _boom(*args: object, **kwargs: object) -> None:
+        raise OSError("no pool")
+
+    monkeypatch.setattr(index_db, "ProcessPoolExecutor", _boom)
+    counts = index_db.build_index(root, workers=4)
+    assert counts["messages"] == 500
+
+
+def test_build_index_periodic_commits_resumable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _many_reports(tmp_path, 1500)
+    monkeypatch.setattr(index_db, "_COMMIT_EVERY", 500)
+    counts = index_db.build_index(root, root / "part.db")
+    assert counts["messages"] == 1500
+    # Simulate a build killed after 1,000 reports: drop the last 500.
+    connection = sqlite3.connect(root / "part.db")
+    try:
+        victims = [
+            row[0]
+            for row in connection.execute(
+                "SELECT report_path FROM messages ORDER BY report_path DESC LIMIT 500"
+            )
+        ]
+        connection.executemany(
+            "DELETE FROM messages WHERE report_path = ?",
+            [(report_path,) for report_path in victims],
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    # `index update` completes the partial index.
+    counts = index_db.update_index(root, root / "part.db")
+    assert counts["added"] == 500
+    assert counts["messages"] == 1500
+    index_db.build_index(root, root / "full.db")
+    assert _index_dump(root / "part.db") == _index_dump(root / "full.db")
+
+
+def test_update_index_parallel(tmp_path: Path) -> None:
+    root = _many_reports(tmp_path, 100)
+    index_db.build_index(root, root / "par.db")
+    index_db.build_index(root, root / "seq.db")
+    _many_reports(tmp_path, 1500, start=100)
+    counts = index_db.update_index(root, root / "par.db", workers=2)
+    assert counts["added"] == 1500
+    assert counts["messages"] == 1600
+    index_db.update_index(root, root / "seq.db")
+    assert _index_dump(root / "par.db") == _index_dump(root / "seq.db")
+
+
+def test_build_cli_workers(tmp_path: Path) -> None:
+    root = _many_reports(tmp_path, 100)
+    result = runner.invoke(
+        app, ["index", "build", "--exports-dir", str(root), "--workers", "2"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "Indexed 100 message(s)" in result.output
+    result = runner.invoke(
+        app, ["index", "build", "--exports-dir", str(root), "--workers", "0"]
+    )
+    assert result.exit_code != 0
+    assert "--workers" in _strip_ansi(result.output)

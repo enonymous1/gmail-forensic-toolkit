@@ -414,11 +414,23 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
     @app.get("/labels")
     def labels() -> str:
         rows, warning = _read_labels(root)
+        # A from-takeout inventory uses the name as the ID, so the ID
+        # column would just repeat the Name column; show it only when
+        # an inventory (e.g. from the live API) carries real IDs.
+        # Unread counts are likewise blank for a from-takeout
+        # inventory, so that column hides when every row is blank.
+        show_id = any(
+            row.get("id") is not None and row.get("id") != row.get("name")
+            for row in rows
+        )
+        show_unread = any(row.get("messagesUnread") is not None for row in rows)
         return render_template(
             "labels.html",
             exports_dir=str(root),
             labels=rows,
             warning=warning,
+            show_id=show_id,
+            show_unread=show_unread,
         )
 
     @app.get("/calendar")

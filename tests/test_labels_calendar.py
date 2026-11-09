@@ -489,3 +489,29 @@ def test_labels_repair_refuses_missing_exports_dir(tmp_path: Path) -> None:
     )
     assert result.exit_code != 0
     assert "No exports directory" in result.output
+
+
+def test_labels_repair_reports_progress(tmp_path: Path) -> None:
+    root = _mangled_reports(tmp_path)
+    calls: list[tuple[int, int]] = []
+    result = index_db.repair_report_labels(
+        root, dry_run=True, progress=lambda done, total: calls.append((done, total))
+    )
+    assert result["checked"] == 3
+    # The scale line goes up front, before any report is checked.
+    assert calls[0] == (0, 3)
+
+
+def test_labels_repair_cli_reports_progress(tmp_path: Path) -> None:
+    root = _mangled_reports(tmp_path)
+    result = runner.invoke(
+        app, ["labels", "repair", "--exports-dir", str(root), "--dry-run"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "Repairing 3 report(s)..." in result.output
+    result = runner.invoke(
+        app,
+        ["labels", "repair", "--exports-dir", str(root), "--dry-run", "--quiet"],
+    )
+    assert result.exit_code == 0, result.output
+    assert "Repairing" not in result.output

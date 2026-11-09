@@ -524,7 +524,11 @@ def _restore_report(path: Path, original: str) -> None:
 
 
 def repair_report_labels(
-    root: Path, *, dry_run: bool = False, limit: int | None = None
+    root: Path,
+    *,
+    dry_run: bool = False,
+    limit: int | None = None,
+    progress: Callable[[int, int], None] | None = None,
 ) -> dict[str, Any]:
     """Repair CSV-mangled Labels in the reports under *root*.
 
@@ -535,17 +539,27 @@ def repair_report_labels(
     only its Labels block changes — the rest of the file stays
     byte-identical, the write is atomic, and the rewritten file is
     re-parsed to verify before it counts as changed. A failed
-    verification restores the original text. Returns counts plus up to
-    five sample changes (report path, old labels, new labels).
+    verification restores the original text. ``progress`` gets
+    ``(done, total)`` once up front and then every 1,000 checked
+    reports, so a long run never sits silent. Returns counts plus up
+    to five sample changes (report path, old labels, new labels).
     """
     from .mbox_parser import parse_gmail_labels
 
     counts = {"checked": 0, "changed": 0, "unchanged": 0, "skipped": 0, "failed": 0}
     samples: list[dict[str, Any]] = []
-    for path in iter_report_paths(root):
+    # Materialised once: the total is what makes the progress
+    # meaningful, and a limit caps it.
+    paths = list(iter_report_paths(root))
+    total = len(paths) if limit is None else min(limit, len(paths))
+    if progress is not None:
+        progress(0, total)
+    for path in paths:
         if limit is not None and counts["checked"] >= limit:
             break
         counts["checked"] += 1
+        if progress is not None and counts["checked"] % 1000 == 0:
+            progress(counts["checked"], total)
         try:
             row, _body = _parse_report_file(path, root)
             labels = json.loads(row.get("labels", "[]"))

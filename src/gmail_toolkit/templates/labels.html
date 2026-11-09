@@ -6,18 +6,42 @@
 <p class="warning">{{ warning }}</p>
 {% endif %}
 {% if labels %}
-<table>
-  <tr><th>Name</th><th>ID</th><th>Type</th><th>Messages</th><th>Unread</th></tr>
+<p class="meta"><span id="label-count">{{ labels | length }} label(s)</span></p>
+<input type="search" id="label-filter" class="labels-filter" placeholder="Filter by name" aria-label="Filter labels by name">
+<table class="labels">
+  <thead><tr><th>Name</th>{% if show_id %}<th>ID</th>{% endif %}<th>Type</th><th class="num">Messages</th>{% if show_unread %}<th>Unread</th>{% endif %}</tr></thead>
+  <tbody id="label-rows">
   {% for label in labels %}
   <tr>
     <td>{{ label.get('name', '') }}</td>
-    <td>{{ label.get('id', '') }}</td>
+    {% if show_id %}<td>{{ label.get('id', '') }}</td>{% endif %}
     <td>{{ label.get('type', '') }}</td>
-    <td>{{ label.get('messagesTotal', '') }}</td>
-    <td>{{ label.get('messagesUnread', '') }}</td>
+    <td class="num">{{ label.get('messagesTotal', '') }}</td>
+    {% if show_unread %}<td>{{ label.get('messagesUnread', '') }}</td>{% endif %}
   </tr>
   {% endfor %}
+  </tbody>
 </table>
+<script>
+  (function () {
+    var input = document.getElementById("label-filter");
+    var rows = document.getElementById("label-rows").rows;
+    var count = document.getElementById("label-count");
+    var total = rows.length;
+    input.addEventListener("input", function () {
+      var query = input.value.toLowerCase();
+      var shown = 0;
+      for (var i = 0; i < rows.length; i++) {
+        var match = rows[i].cells[0].textContent.toLowerCase().indexOf(query) !== -1;
+        rows[i].style.display = match ? "" : "none";
+        if (match) shown++;
+      }
+      count.textContent = query
+        ? shown + " of " + total + " label(s)"
+        : total + " label(s)";
+    });
+  })();
+</script>
 {% elif not warning %}
 <p>No label inventory found. Run <code>gmail-toolkit labels inventory</code> first.</p>
 {% endif %}

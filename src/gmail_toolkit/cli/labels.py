@@ -10,6 +10,7 @@ no sender, message, or calendar data is involved: this is read-only.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -192,6 +193,25 @@ def from_takeout(
     typer.echo("Run `index update` to load this inventory into the search index.")
 
 
+def _make_repair_progress(verb: str) -> Callable[[int, int], None]:
+    """A progress reporter for ``labels repair``.
+
+    The first call (done == 0) prints the scale immediately, so a
+    long run never sits silent; later calls print the count, the
+    total, and a percentage. All of it goes to stderr, so stdout
+    stays clean for the summary line.
+    """
+
+    def _report(done: int, total: int) -> None:
+        if done == 0:
+            typer.echo(f"{verb} {total:,} report(s)...", err=True)
+        else:
+            pct = done / total * 100 if total else 100
+            typer.echo(f"  ... {done:,} / {total:,} ({pct:.0f}%)", err=True)
+
+    return _report
+
+
 @app.command()
 def repair(
     exports_dir: Path = typer.Option(
@@ -209,6 +229,11 @@ def repair(
         "--limit",
         help="Repair at most N reports (trial on a subset).",
     ),
+    quiet: bool = typer.Option(
+        False,
+        "--quiet",
+        help="Suppress progress output (the summary still prints).",
+    ),
 ) -> None:
     """Repair CSV-mangled Labels in the imported reports.
 
@@ -223,7 +248,12 @@ def repair(
         raise typer.BadParameter(f"No exports directory: {exports_dir}")
     if limit is not None and limit < 1:
         raise typer.BadParameter("--limit needs at least 1")
-    result = repair_report_labels(exports_dir, dry_run=dry_run, limit=limit)
+    result = repair_report_labels(
+        exports_dir,
+        dry_run=dry_run,
+        limit=limit,
+        progress=None if quiet else _make_repair_progress("Repairing"),
+    )
     for sample in result["samples"]:
         typer.echo(f"{sample['report']}:")
         typer.echo(f"  old: {sample['old']}")

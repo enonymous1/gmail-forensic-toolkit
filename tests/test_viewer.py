@@ -371,3 +371,47 @@ def test_index_without_date_utc(tmp_path: Path) -> None:
     assert response.status_code == 200
     assert b"Page 1 of 2" in response.data
     assert b"Report 149" in response.data
+
+
+def test_labels_page_hides_redundant_columns(tmp_path: Path) -> None:
+    """A from-takeout inventory (id == name, no unread counts) hides
+    the ID and Unread columns instead of repeating / blanking them."""
+    root = tmp_path / "exports"
+    (root / "labels").mkdir(parents=True)
+    (root / "labels" / "labels.json").write_text(
+        json.dumps(
+            [
+                {
+                    "id": "INBOX",
+                    "name": "INBOX",
+                    "type": "system",
+                    "messagesTotal": 42,
+                    "messagesUnread": None,
+                },
+                {
+                    "id": '"Rogers, Inc" <a@example.com>',
+                    "name": '"Rogers, Inc" <a@example.com>',
+                    "type": "user",
+                    "messagesTotal": 7,
+                    "messagesUnread": None,
+                },
+            ]
+        ),
+        encoding="utf-8",
+    )
+    response = create_app(root).test_client().get("/labels")
+    assert response.status_code == 200
+    assert b"<th>ID</th>" not in response.data
+    assert b"<th>Unread</th>" not in response.data
+    assert b"<th>Name</th>" in response.data
+    assert b"Filter by name" in response.data
+    assert b"2 label(s)" in response.data
+
+
+def test_labels_page_shows_id_and_unread_when_real(exports_dir: Path) -> None:
+    """An inventory with real IDs and unread counts keeps both columns."""
+    response = create_app(exports_dir).test_client().get("/labels")
+    assert response.status_code == 200
+    assert b"<th>ID</th>" in response.data
+    assert b"<th>Unread</th>" in response.data
+    assert b"Label_1" in response.data

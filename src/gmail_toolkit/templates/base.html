@@ -66,13 +66,16 @@
     --link: #7fb3ff;
     --quote-fg: #bbb;
   }
-  body { font-family: system-ui, sans-serif; max-width: 1000px; margin: 2rem auto; padding: 0 1rem; color: var(--fg); background: var(--bg); }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 0 1rem 1rem; color: var(--fg); background: var(--bg); }
+  nav { border-bottom: 1px solid var(--border); padding: 0.5rem 0; margin-bottom: 0.75rem; }
   nav a { margin-right: 1rem; color: var(--link); }
+  h1 { font-size: 1.4rem; margin: 0.75rem 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
   a { color: var(--link); }
   table { border-collapse: collapse; width: 100%; }
   th, td { border: 1px solid var(--border); padding: 0.25rem 0.4rem; text-align: left; vertical-align: top; }
   th { background: var(--th-bg); }
-  .note { background: var(--note-bg); border: 1px solid var(--note-border); padding: 0.6rem 1rem; }
+  .note { background: var(--note-bg); border: 1px solid var(--note-border); padding: 0.4rem 0.75rem; margin: 0 0 0.75rem; font-size: 0.85rem; }
   .warning { background: var(--warn-bg); border: 1px solid var(--warn-border); padding: 0.6rem 1rem; }
   .meta { color: var(--muted); }
   pre, code { background: var(--pre-bg); }
@@ -95,6 +98,11 @@
   .workspace .divider { grid-column: 2; grid-row: 2; cursor: row-resize; background: var(--border); }
   .workspace .divider:hover { background: var(--link); }
   .workspace .inspector { grid-column: 2; grid-row: 3; overflow: auto; min-height: 0; padding-left: 0.75rem; border-top: 1px solid var(--border); }
+  /* Labels page: dense table with a sticky header and a filter box. */
+  .labels-filter { width: 24rem; max-width: 100%; box-sizing: border-box; padding: 0.3rem 0.5rem; margin-bottom: 0.5rem; font: inherit; }
+  table.labels { font-size: 0.85rem; }
+  table.labels thead th { position: sticky; top: 0; z-index: 1; }
+  table.labels td.num, table.labels th.num { text-align: right; }
 </style>
 <script>
   // Apply the saved theme before first paint so the page never flashes

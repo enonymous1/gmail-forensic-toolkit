@@ -115,7 +115,35 @@ Override the locations with `GMAIL_CREDENTIALS_FILE` and
 `GMAIL_TOKEN_FILE`. Gmail and Calendar share the one token file: a token
 granted before the calendar commands existed does not carry the Calendar
 scope, so delete `credentials/token.json` and sign in again the first time
-you run a `calendar` command.
+you run a `calendar` command. A token granted before 2.28.0 likewise does
+not carry the `gmail.settings.basic` scope, so delete it once before the
+first `filters list`.
+
+### Multiple accounts
+
+One working directory per account — no code change, and no second copy
+of the code. Everything is relative to the directory you run the CLI
+from: `credentials/` (sign-in) and `exports/` (reports, index, tags,
+labels, filters) each belong to that folder, so a second account is
+just a second folder. The installed package and venv are shared.
+
+```powershell
+mkdir D:\Code\gmail-account-2\credentials
+# Copy the same credentials.json (the Google Cloud app identity, not
+# the user) — the token is per-account and is created when you sign
+# in as the second account.
+copy D:\Code\gmail-forensic-toolkit\credentials\credentials.json D:\Code\gmail-account-2\credentials\
+cd D:\Code\gmail-account-2
+D:\Code\gmail-forensic-toolkit\.venv\Scripts\Activate.ps1
+gmail-toolkit labels inventory
+gmail-toolkit mbox import D:\path\to\account2-takeout.mbox
+```
+
+The viewer defaults to port 5000, so give the second account a different
+port (`gmail-toolkit serve --port 5001`) if you want both open at once.
+Labels, filters, and tags are account-specific, so keeping the archives
+apart is deliberate — there is no cross-account search or merged view.
+A built-in `--account` flag would only earn its keep at many accounts.
 
 ### Scopes
 

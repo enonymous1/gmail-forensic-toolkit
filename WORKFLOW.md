@@ -31,10 +31,23 @@ the scopes granted when it was created. Override the locations with
 
 The scopes, and what each is for: `gmail.readonly` (reading messages),
 `gmail.labels` (creating and listing labels), `gmail.modify` (removing
-`INBOX` when organising), `calendar.readonly` (calendar commands only).
+`INBOX` when organising), `gmail.settings.basic` (reading the filter
+list only — there is no read-only filters scope), `calendar.readonly`
+(calendar commands only).
 Only `organize` ever changes labels, and only after you have seen its
 `--dry-run` output. Everything else in this guide is read-only until
 step 4.
+
+Multiple accounts: one working directory per account. Everything is
+relative to the directory you run the CLI from — `credentials/` and
+`exports/` each belong to that folder — so a second account is just a
+second folder, sharing the installed package and venv. Copy the same
+`credentials.json` (the Google Cloud app identity) into the new
+folder's `credentials/`; the token is per-account and is created when
+you sign in as the second account. The viewer defaults to port 5000,
+so give the second account a different port (`--port 5001`) if you
+want both open at once. Labels, filters, and tags are account-specific,
+so there is no cross-account search or merged view.
 
 On macOS, do not use the system Python (3.9 — too old). Install
 Python 3.10 or newer via Homebrew (`brew install python@3.12`) or the

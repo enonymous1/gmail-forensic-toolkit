@@ -54,3 +54,37 @@ def test_get_gmail_service_missing_client_secrets_raises(monkeypatch, tmp_path):
     )
     with pytest.raises(FileNotFoundError, match="Missing client secrets"):
         auth.get_gmail_service()
+
+
+def test_authorized_http_uses_configured_timeout():
+    from google.oauth2.credentials import Credentials
+
+    from gmail_toolkit.settings import Settings
+
+    creds = Credentials(token="fake")
+    assert auth._authorized_http(creds).http.timeout == 120.0
+    assert (
+        auth._authorized_http(creds, Settings(http_timeout_seconds=30)).http.timeout
+        == 30
+    )
+
+
+def test_get_gmail_service_passes_authorized_http_not_credentials(monkeypatch):
+    """build() discards a passed http when credentials are also given
+    (it rebuilds one with the 60s default), so the service must be
+    built from a hand-made AuthorizedHttp carrying the timeout."""
+    from google_auth_httplib2 import AuthorizedHttp
+
+    fake_creds = SimpleNamespace()
+    monkeypatch.setattr(auth, "_authenticate", lambda *a, **k: fake_creds)
+    seen: dict = {}
+
+    def fake_build(*args, **kwargs):
+        seen.update(kwargs)
+        return SimpleNamespace()
+
+    monkeypatch.setattr(auth, "build", fake_build)
+    auth.get_gmail_service()
+    assert "credentials" not in seen
+    assert isinstance(seen["http"], AuthorizedHttp)
+    assert seen["http"].http.timeout == 120.0

@@ -795,7 +795,11 @@ retry warnings and HTML-conversion fallbacks. API calls retry
 transient failures with backoff: a 429/5xx, and a network failure
 that never produced a response (socket timeout, dropped connection,
 TLS or DNS error, malformed HTTP response). A non-retryable 4xx is
-raised at once. Page sizes, batch sizes,
+raised at once. Each attempt waits up to 120 seconds for a response
+(`Settings.http_timeout_seconds`): the googleapiclient default is
+60s, and a large account's filters list takes ~65s to answer, so
+60s fires before the response arrives and the failure looks like a
+network timeout instead of the server's real answer. Page sizes, batch sizes,
 and retry budgets live in one `Settings` dataclass
 (`src/gmail_toolkit/settings.py`) that embedding callers can pass to the
 API wrappers; the CLI uses its defaults.

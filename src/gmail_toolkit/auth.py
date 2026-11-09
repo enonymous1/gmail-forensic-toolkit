@@ -19,13 +19,16 @@ import contextlib
 import os
 from pathlib import Path
 
+import httplib2
 from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
+from google_auth_httplib2 import AuthorizedHttp
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 
 from .services import CalendarService, GmailService
+from .settings import DEFAULT_SETTINGS, Settings
 
 # If modifying these SCOPES, delete the token file: a stored token only
 # carries the scopes granted when it was created.
@@ -116,10 +119,28 @@ def _authenticate(
     return creds
 
 
+def _authorized_http(
+    creds: Credentials, settings: Settings | None = None
+) -> AuthorizedHttp:
+    """An authorized transport with the configured socket timeout.
+
+    The AuthorizedHttp is built here, not left to ``build()``: when
+    ``build()`` is given credentials it replaces any ``http`` passed
+    alongside them with one built from the googleapiclient default
+    (60s), silently discarding a custom timeout. Passing the
+    AuthorizedHttp as ``http`` (and no credentials) keeps the timeout.
+    """
+    active = settings or DEFAULT_SETTINGS
+    return AuthorizedHttp(
+        creds, http=httplib2.Http(timeout=active.http_timeout_seconds)
+    )
+
+
 def get_gmail_service(
     credentials_path: str | Path | None = None,
     token_path: str | Path | None = None,
     scopes: list[str] | None = None,
+    settings: Settings | None = None,
 ) -> GmailService:
     """Authenticate the user and return a Gmail API service instance.
 
@@ -129,13 +150,16 @@ def get_gmail_service(
     """
     active_scopes = list(scopes) if scopes is not None else list(SCOPES)
     creds = _authenticate(credentials_path, token_path, active_scopes)
-    return build("gmail", "v1", credentials=creds, cache_discovery=False)
+    return build(
+        "gmail", "v1", http=_authorized_http(creds, settings), cache_discovery=False
+    )
 
 
 def get_calendar_service(
     credentials_path: str | Path | None = None,
     token_path: str | Path | None = None,
     scopes: list[str] | None = None,
+    settings: Settings | None = None,
 ) -> CalendarService:
     """Authenticate the user and return a Calendar API service instance.
 
@@ -147,4 +171,9 @@ def get_calendar_service(
     """
     active_scopes = list(scopes) if scopes is not None else list(CALENDAR_SCOPES)
     creds = _authenticate(credentials_path, token_path, active_scopes)
-    return build("calendar", "v3", credentials=creds, cache_discovery=False)
+    return build(
+        "calendar",
+        "v3",
+        http=_authorized_http(creds, settings),
+        cache_discovery=False,
+    )

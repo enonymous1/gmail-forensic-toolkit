@@ -23,6 +23,12 @@ class Settings:
     batch_request_size: int = 100
     max_attempts: int = 3
     retry_base_delay_seconds: float = 1.0
+    # Per-request socket timeout for the Google API transport. The
+    # googleapiclient default is 60s; the filters list for a large
+    # account takes ~65s to answer (and then 503s), so 60s fires
+    # before the response arrives and the failure looks like a network
+    # timeout instead of the server's real answer.
+    http_timeout_seconds: float = 120.0
 
 
 DEFAULT_SETTINGS = Settings()

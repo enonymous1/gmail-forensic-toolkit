@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.27.2. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.28.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -151,7 +151,15 @@ carrying a folded-header newline (e.g. `Category Updates`) instead of
 dropping the labels after it. The viewer's Labels
 page is full-width with a filter box; for a from-takeout inventory it
 hides the ID column (it would repeat the Name) and the Unread column
-(it would be blank on every row).
+(it would be blank on every row). To see why a message carries a
+label, `gmail-toolkit filters list` exports the live filter list to
+`exports/filters/filters.json` — each filter's criteria and actions,
+shown on the viewer's Filters page with label IDs resolved to names
+via the label inventory. Filters are account settings, not messages,
+so they are not in a Takeout; reading them needs the
+`gmail.settings.basic` scope, so delete `credentials/token.json` once
+and sign in again the first time you run it. It never creates or
+changes a filter.
 
 ## 3. Define the structure
 

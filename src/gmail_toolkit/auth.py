@@ -33,6 +33,9 @@ SCOPES = [
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/gmail.labels",
     "https://www.googleapis.com/auth/gmail.modify",
+    # Reading filters (users.settings.filters.list) needs this; there
+    # is no read-only filters scope. Only the list call is used.
+    "https://www.googleapis.com/auth/gmail.settings.basic",
 ]
 
 CALENDAR_SCOPES = [

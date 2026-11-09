@@ -45,6 +45,16 @@ What it does, in one line each:
   every 1,000 reports (`--quiet` suppresses it), and unfolds labels
   carrying a folded-header newline (e.g. `Category Updates`) instead
   of dropping the labels after it.
+- **Filters** — export the Gmail filter list. `filters list` writes the
+  live response to `exports/filters/filters.json`; each entry carries a
+  `criteria` object (from, to, subject, query, ...) and an `action`
+  object (add/remove label IDs, forward to). Read-only — it never
+  creates or changes a filter, and filters are account settings, not
+  messages, so they are not in a Takeout. Reading them needs the
+  `gmail.settings.basic` scope (there is no read-only filters scope);
+  delete `credentials/token.json` once so the next run re-authorizes
+  with it. The viewer's Filters page shows the list with each filter's
+  label IDs resolved to names via the label inventory.
 - **Calendar** — export Google Calendar data as CSV. `calendar calendars`
   lists every calendar, `calendar upcoming` exports the next events on one
   calendar, and `calendar events --all` exports every event of every
@@ -188,6 +198,11 @@ gmail-toolkit labels from-takeout
 # (dry-run first, then index update to load the corrected labels):
 gmail-toolkit labels repair --dry-run
 gmail-toolkit labels repair
+
+# Filter list (read-only; live only — filters are account settings, not
+# messages, so they are not in a Takeout. Delete credentials/token.json
+# once so the next run re-authorizes with the gmail.settings.basic scope):
+gmail-toolkit filters list
 gmail-toolkit index update
 
 # Calendar exports (read-only; delete credentials/token.json first if your
@@ -221,6 +236,7 @@ override flag differs by command:
 | `mbox import` | `exports/<Brand>/<Sender>/` | `--exports-dir` |
 | `labels inventory` | `exports/labels/labels.json` | `--output` |
 | `labels details` | `exports/labels/details/` | `--output-dir` |
+| `filters list` | `exports/filters/filters.json` | `--output` |
 | `calendar calendars` | `exports/calendar/calendars.csv` | `--output` |
 | `calendar upcoming` | `exports/calendar/events/<calendar-id>/events.csv` | `--output` |
 | `calendar events` | `exports/calendar/events/<calendar-id>/events.csv` | `--output-dir` |

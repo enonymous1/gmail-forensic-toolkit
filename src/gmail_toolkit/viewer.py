@@ -268,6 +268,51 @@ def _read_labels(root: Path) -> tuple[list[dict[str, Any]], str | None]:
     return [row for row in data if isinstance(row, dict)], None
 
 
+def _read_filters(root: Path) -> tuple[list[dict[str, Any]], str | None]:
+    """Read ``exports/filters/filters.json``; the second value is a warning.
+
+    Same empty/malformed contract as :func:`_read_labels`: a missing
+    file is a normal empty state, a malformed one is shown as a
+    warning rather than an empty table.
+    """
+    path = root / "filters" / "filters.json"
+    if not path.exists():
+        return [], None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError) as exc:
+        return [], f"Could not read {path}: {exc}"
+    if not isinstance(data, list):
+        return [], f"Unexpected filter list shape in {path}: expected a list."
+    return [row for row in data if isinstance(row, dict)], None
+
+
+def _resolve_filter_label_ids(
+    filters: list[dict[str, Any]], labels: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Resolve a filter's add/remove label IDs to names, in place.
+
+    The API returns opaque IDs (``Label_123``); the labels inventory
+    maps them to the names the user recognises. An ID with no entry
+    in the inventory keeps its raw value, so nothing is lost when
+    the inventory is missing or stale.
+    """
+    names = {
+        str(row.get("id", "")): str(row.get("name", ""))
+        for row in labels
+        if row.get("id") is not None
+    }
+    for entry in filters:
+        action = entry.get("action")
+        if not isinstance(action, dict):
+            continue
+        for key in ("addLabelIds", "removeLabelIds"):
+            ids = action.get(key)
+            if isinstance(ids, list):
+                action[key] = [names.get(str(item), str(item)) for item in ids]
+    return filters
+
+
 def _read_calendar(root: Path) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
     """Read ``calendars.csv`` and every ``events.csv`` under ``calendar/``."""
     calendars: list[dict[str, str]] = []
@@ -296,6 +341,7 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
     @app.get("/")
     def index() -> str:
         labels, _warning = _read_labels(root)
+        filters, _filter_warning = _read_filters(root)
         _calendars, events = _read_calendar(root)
         state = _index_state(root)
         if state is not None:
@@ -316,6 +362,7 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
             sender_count=sender_count,
             brand_count=brand_count,
             label_count=len(labels),
+            filter_count=len(filters),
             event_count=len(events),
         )
 
@@ -431,6 +478,17 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
             warning=warning,
             show_id=show_id,
             show_unread=show_unread,
+        )
+
+    @app.get("/filters")
+    def filters() -> str:
+        rows, warning = _read_filters(root)
+        labels, _label_warning = _read_labels(root)
+        return render_template(
+            "filters.html",
+            exports_dir=str(root),
+            filters=_resolve_filter_label_ids(rows, labels),
+            warning=warning,
         )
 
     @app.get("/calendar")

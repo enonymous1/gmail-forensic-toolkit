@@ -353,6 +353,25 @@ def _fetch_label(service: GmailService, label_id: str) -> Any:
     return service.users().labels().get(userId="me", id=label_id).execute()
 
 
+def _list_filters(service: GmailService) -> Any:
+    return service.users().settings().filters().list(userId="me").execute()
+
+
+def list_filters(
+    service: GmailService, settings: Settings | None = None
+) -> list[dict[str, Any]]:
+    """Return every filter (criteria + action), retrying transient failures.
+
+    The response carries a single ``filter`` array (no pagination).
+    Each entry has an ``id``, a ``criteria`` object (from, to,
+    subject, query, hasAttachment, size, ...) and an ``action``
+    object (addLabelIds, removeLabelIds, forwardTo, ...).
+    """
+    response = execute_with_retry(partial(_list_filters, service), settings=settings)
+    filters = response.get("filter", []) if isinstance(response, dict) else []
+    return [entry for entry in filters if isinstance(entry, dict)]
+
+
 def get_label(
     service: GmailService, label_id: str, settings: Settings | None = None
 ) -> dict[str, Any]:

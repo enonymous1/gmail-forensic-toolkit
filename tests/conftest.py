@@ -133,16 +133,41 @@ class FakeLabels:
         return _Request(created)
 
 
+class FakeFilters:
+    def __init__(self, filters: list[dict[str, Any]] | None = None) -> None:
+        self.filters = filters or []
+
+    def list(self, **kwargs: Any) -> _Request:
+        return _Request({"filter": self.filters})
+
+
+class FakeSettings:
+    def __init__(self, filters: list[dict[str, Any]] | None = None) -> None:
+        self._filters = FakeFilters(filters)
+
+    def filters(self) -> FakeFilters:
+        return self._filters
+
+
 class FakeUsers:
-    def __init__(self, messages: FakeMessages, labels: FakeLabels) -> None:
+    def __init__(
+        self,
+        messages: FakeMessages,
+        labels: FakeLabels,
+        settings: FakeSettings | None = None,
+    ) -> None:
         self._messages = messages
         self._labels = labels
+        self._settings = settings or FakeSettings()
 
     def messages(self) -> FakeMessages:
         return self._messages
 
     def labels(self) -> FakeLabels:
         return self._labels
+
+    def settings(self) -> FakeSettings:
+        return self._settings
 
 
 class FakeCalendarList:
@@ -223,12 +248,14 @@ class FakeService:
         labels: list[dict[str, str]] | None = None,
         label_details: dict[str, dict[str, Any] | Exception] | None = None,
         raw_messages: dict[str, str] | None = None,
+        filters: list[dict[str, Any]] | None = None,
     ) -> None:
         self.messages_api = FakeMessages(pages, messages, raw_messages)
         self.labels_api = FakeLabels(labels, label_details)
+        self.settings_api = FakeSettings(filters)
 
     def users(self) -> FakeUsers:
-        return FakeUsers(self.messages_api, self.labels_api)
+        return FakeUsers(self.messages_api, self.labels_api, self.settings_api)
 
     def new_batch_http_request(self, callback: Any = None) -> FakeBatch:
         return FakeBatch()

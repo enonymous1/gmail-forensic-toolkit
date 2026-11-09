@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Filters — Gmail Forensic Toolkit{% endblock %}
+{% block content %}
+<h1>Filter list</h1>
+{% if warning %}
+<p class="warning">{{ warning }}</p>
+{% endif %}
+{% if filters %}
+<p class="meta"><span id="filter-count">{{ filters | length }} filter(s)</span></p>
+<input type="search" id="filter-search" class="labels-filter" placeholder="Filter by criteria or action" aria-label="Filter filters by criteria or action">
+<table class="labels">
+  <thead><tr><th>Criteria</th><th>Action</th></tr></thead>
+  <tbody id="filter-rows">
+  {% for entry in filters %}
+  <tr>
+    <td>
+      {% if entry.get('criteria') %}
+        {% for key, value in entry.criteria.items() %}<div><strong>{{ key }}:</strong> {{ value }}</div>{% endfor %}
+      {% else %}
+        <span class="meta">(matches everything)</span>
+      {% endif %}
+    </td>
+    <td>
+      {% if entry.get('action') %}
+        {% for key, value in entry.action.items() %}<div><strong>{{ key }}:</strong> {{ value | join(', ') if value is iterable and value is not string else value }}</div>{% endfor %}
+      {% else %}
+        <span class="meta">(no action)</span>
+      {% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<script>
+  (function () {
+    var input = document.getElementById("filter-search");
+    var rows = document.getElementById("filter-rows").rows;
+    var count = document.getElementById("filter-count");
+    var total = rows.length;
+    input.addEventListener("input", function () {
+      var query = input.value.toLowerCase();
+      var shown = 0;
+      for (var i = 0; i < rows.length; i++) {
+        var match = rows[i].textContent.toLowerCase().indexOf(query) !== -1;
+        rows[i].style.display = match ? "" : "none";
+        if (match) shown++;
+      }
+      count.textContent = query
+        ? shown + " of " + total + " filter(s)"
+        : total + " filter(s)";
+    });
+  })();
+</script>
+{% elif not warning %}
+<p>No filter list found. Run <code>gmail-toolkit filters list</code> first.</p>
+{% endif %}
+{% endblock %}

@@ -8,7 +8,9 @@ import pytest
 
 from gmail_toolkit.branding import (
     derive_brand_from_domain,
+    derive_brand_from_sender_name,
     extract_domain,
+    is_infrastructure_domain,
     load_brands,
     registrable_domain,
     resolve_brand,
@@ -59,6 +61,52 @@ def test_registrable_domain():
     assert registrable_domain("example.co.uk") == "example.co.uk"
     assert registrable_domain("mail.example.co.uk") == "example.co.uk"
     assert registrable_domain("example.com.au") == "example.com.au"
+
+
+def test_derive_brand_from_sender_name():
+    assert (
+        derive_brand_from_sender_name("Acme Corp <bounce@12345.m-sender-sib.com>")
+        == "Acme Corp"
+    )
+    # The name is used as written, not title-cased.
+    assert (
+        derive_brand_from_sender_name("McDonald's <a@mailchimpapp.com>") == "McDonald's"
+    )
+    assert derive_brand_from_sender_name("sender@example.com") == ""
+    assert derive_brand_from_sender_name("noreply <a@mailchimpapp.com>") == ""
+    assert derive_brand_from_sender_name("Do Not Reply <a@mailchimpapp.com>") == ""
+    assert derive_brand_from_sender_name("Support <a@mailchimpapp.com>") == ""
+    assert derive_brand_from_sender_name("") == ""
+
+
+def test_is_infrastructure_domain():
+    assert is_infrastructure_domain("mailchimpapp.com")
+    assert is_infrastructure_domain("12345.m-sender-sib.com")
+    assert is_infrastructure_domain("rsys2.com")
+    assert not is_infrastructure_domain("slickdeals.net")
+    assert not is_infrastructure_domain("patreon.com")
+    assert not is_infrastructure_domain("")
+
+
+def test_resolve_brand_infrastructure_uses_sender_name():
+    # The sending service is not the brand; the sender's name is.
+    assert (
+        resolve_brand_from_map("Acme Corp <bounce@12345.m-sender-sib.com>", {})
+        == "Acme Corp"
+    )
+    assert (
+        resolve_brand_from_map("Little Caesars <a@potbelly.fbmta.com>", {})
+        == "Little Caesars"
+    )
+    # No usable name: fall back to the domain derivation.
+    assert resolve_brand_from_map("noreply <a@mailchimpapp.com>", {}) == "Mailchimpapp"
+    assert resolve_brand_from_map("a@mailchimpapp.com", {}) == "Mailchimpapp"
+    # An explicit mapping still wins over the name.
+    brands = {"m-sender-sib.com": "Brevo"}
+    assert (
+        resolve_brand_from_map("Acme Corp <bounce@12345.m-sender-sib.com>", brands)
+        == "Brevo"
+    )
 
 
 def test_resolve_brand_explicit_map_wins_over_derivation():

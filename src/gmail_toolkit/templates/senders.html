@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Senders — Gmail Forensic Toolkit{% endblock %}
+{% block content %}
+<h1>Senders</h1>
+{% if senders %}
+<p class="meta"><span id="sender-count">{{ senders | length }} sender(s)</span></p>
+<input type="search" id="sender-filter" class="labels-filter" placeholder="Filter by sender" aria-label="Filter senders by name">
+<table class="labels">
+  <thead><tr><th>Sender</th><th class="num">Reports</th></tr></thead>
+  <tbody id="sender-rows">
+  {% for sender, count in senders %}
+  <tr>
+    <td><a href="/reports?sender={{ sender | urlencode }}">{{ sender }}</a></td>
+    <td class="num">{{ count }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<script>
+  (function () {
+    var input = document.getElementById("sender-filter");
+    var rows = document.getElementById("sender-rows").rows;
+    var count = document.getElementById("sender-count");
+    var total = rows.length;
+    input.addEventListener("input", function () {
+      var query = input.value.toLowerCase();
+      var shown = 0;
+      for (var i = 0; i < rows.length; i++) {
+        var match = rows[i].cells[0].textContent.toLowerCase().indexOf(query) !== -1;
+        rows[i].style.display = match ? "" : "none";
+        if (match) shown++;
+      }
+      count.textContent = query
+        ? shown + " of " + total + " sender(s)"
+        : total + " sender(s)";
+    });
+  })();
+</script>
+{% else %}
+<p>No senders found. Run an archive or import first.</p>
+{% endif %}
+{% endblock %}

@@ -254,6 +254,10 @@ gmail-toolkit calendar events --all
 # Browse exports in a browser (read-only, localhost only)
 # Follows your system light/dark setting; the Theme button in the nav
 # overrides it (System / Dark / Light, remembered per browser).
+# The home page links the sender and brand counts to review pages
+# (/senders, /brands) listing every unique sender/brand with its
+# report count, most first; each row links to its reports, and the
+# reports page filters by sender (?sender=) as well as by brand.
 gmail-toolkit serve
 gmail-toolkit serve --exports-dir exports --port 5000
 
@@ -450,7 +454,13 @@ A brand comes from the sender's domain. An explicit brands file
 the registrable domain (`slickdeals.net` -> `Slickdeals`,
 `em.target.com` -> `Target`), and generic/free-mail domains stay
 `Individual` — a personal correspondent's brand is the person, not
-their mail provider. The five built-in defaults are Google,
+their mail provider. For a sending-infrastructure domain (Mailchimp,
+SendGrid, Intercom, Facebook's mail agent, and the other services in
+the built-in list), the domain is the sending service, not the
+sender, so the brand is derived from the sender's display name
+instead (`Acme Corp <bounce@12345.m-sender-sib.com>` -> `Acme
+Corp`); a no-reply or role name falls back to the domain, and an
+explicit mapping still wins. The five built-in defaults are Google,
 Microsoft, GitHub, Apple, and Amazon. The derivation applies at
 import/archive time (the report's frontmatter Brand and its
 directory), at `organize plan` time (the label path), and at
@@ -471,7 +481,9 @@ It counts messages per sender domain in the index, derives a brand
 for each domain the current mapping does not already cover, and
 writes the suggestions to `brands.json` (override with `--output`).
 Review it, edit the names you dislike, and use it with `--brands`.
-Generic domains are never suggested.
+Generic domains are never suggested, and neither are
+sending-infrastructure domains — for those the brand varies by
+sender, so they do not belong in a domain -> brand file.
 
 ### Organising the live inbox from a plan
 
@@ -772,7 +784,11 @@ CI itself on the first run after push, not locally.
 
 Run any command with `--verbose` before the subcommand
 (`gmail-toolkit --verbose scrape ...`) to see debug logging, including
-retry warnings and HTML-conversion fallbacks. Page sizes, batch sizes,
+retry warnings and HTML-conversion fallbacks. API calls retry
+transient failures with backoff: a 429/5xx, and a network failure
+that never produced a response (socket timeout, dropped connection,
+TLS or DNS error, malformed HTTP response). A non-retryable 4xx is
+raised at once. Page sizes, batch sizes,
 and retry budgets live in one `Settings` dataclass
 (`src/gmail_toolkit/settings.py`) that embedding callers can pass to the
 API wrappers; the CLI uses its defaults.

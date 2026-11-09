@@ -53,6 +53,135 @@ GENERIC_DOMAINS: frozenset[str] = frozenset(
     }
 )
 
+# Sending infrastructure: email-service-provider and mail-transfer
+# domains that carry other companies' mail, so the domain is the
+# sending service, not the sender. For these, the brand is derived
+# from the sender's display name instead (see
+# derive_brand_from_sender_name). A domain in the brands file still
+# wins over the name, so an explicit mapping can keep the service
+# name when that is what the user wants.
+INFRASTRUCTURE_DOMAINS: frozenset[str] = frozenset(
+    {
+        # Brevo / Sendinblue
+        "m-sender-sib.com",
+        "sendinblue.com",
+        "brevo.com",
+        # Mailchimp (including transactional Mandrill)
+        "mailchimpapp.com",
+        "list-manage.com",
+        "campaign-archive.com",
+        "mandrillapp.com",
+        # SendGrid, Amazon SES, SparkPost, Mailgun, Postmark, Mailjet
+        "sendgrid.net",
+        "sendgrid.com",
+        "amazonses.com",
+        "sparkpostmail.com",
+        "sparkpost.com",
+        "mailgun.org",
+        "mailgun.com",
+        "postmarkapp.com",
+        "mailjet.com",
+        # Intercom, Facebook MTA, Responsys, OkNotify, ACS, Pxsmail
+        "intercom-mail.com",
+        "fbmta.com",
+        "rsys2.com",
+        "oknotify2.com",
+        "acsemails.com",
+        "pxsmail.com",
+        "visiboak.net",
+        # Other large senders
+        "constantcontact.com",
+        "ctct.net",
+        "hubspotemail.net",
+        "exacttarget.com",
+        "marketo.com",
+        "mktomail.com",
+        "braze.com",
+        "iterable.com",
+        "klaviyo.com",
+        "sendpulse.com",
+        "omnisend.com",
+        "convertkit.com",
+        "activecampaign.com",
+        "getresponse.com",
+        "aweber.com",
+        "mailerlite.com",
+        "campaignmonitor.com",
+        "createsend.com",
+        "socketlabs.com",
+        "smtp.com",
+        "emarsys.net",
+    }
+)
+
+# Display names that are not a brand: a role, a no-reply address, or
+# a generic label. For these the domain derivation is the better
+# signal, so the name is not used.
+_GENERIC_SENDER_NAMES: frozenset[str] = frozenset(
+    {
+        "noreply",
+        "no-reply",
+        "no reply",
+        "donotreply",
+        "do-not-reply",
+        "do not reply",
+        "support",
+        "customer service",
+        "customerservice",
+        "notifications",
+        "notification",
+        "alerts",
+        "alert",
+        "info",
+        "admin",
+        "service",
+        "team",
+        "hello",
+        "contact",
+        "mail",
+        "newsletter",
+        "newsletters",
+        "updates",
+        "update",
+        "news",
+        "automated",
+        "system",
+    }
+)
+
+
+def is_infrastructure_domain(domain: str) -> bool:
+    """True when *domain* is (or is a subdomain of) a sending service."""
+    domain = (domain or "").strip().lower()
+    if not domain:
+        return False
+    if domain in INFRASTRUCTURE_DOMAINS:
+        return True
+    return any(domain.endswith(f".{key}") for key in INFRASTRUCTURE_DOMAINS)
+
+
+def derive_brand_from_sender_name(email_address: str) -> str:
+    """Derive a brand from the sender's display name, or "" when it cannot be one.
+
+    The display name as written (``Acme Corp``), stripped of
+    surrounding quotes and whitespace. Returns "" when there is no
+    display name, when it is a bare address, or when it is a generic
+    role/no-reply label — in those cases the domain derivation is the
+    better signal. The name is used as written, not title-cased:
+    display names are usually already in proper case, and
+    title-casing would mangle names like ``McDonald's``.
+    """
+    name, _address = parseaddr(email_address)
+    name = (name or "").strip().strip('"').strip()
+    if not name:
+        return ""
+    if "@" in name:
+        return ""
+    if name.lower() in _GENERIC_SENDER_NAMES:
+        return ""
+    return name
+
+
 # Second-level parts under which the registrable domain is three
 # labels (example.co.uk, example.com.au) rather than two.
 _SECOND_LEVEL_SUFFIXES = frozenset({"co", "com", "org", "net", "edu", "gov", "ac"})
@@ -125,8 +254,11 @@ def resolve_brand_from_map(email_address: str, brands: dict[str, str]) -> str:
 
     An explicit mapping wins. Otherwise the brand is derived from the
     sender's registrable domain (``slickdeals.net`` -> ``Slickdeals``);
-    generic/free-mail domains and addresses without a usable domain
-    fall back to ``Individual``.
+    for a sending-infrastructure domain (Mailchimp, SendGrid, and the
+    rest in :data:`INFRASTRUCTURE_DOMAINS`), the brand is derived
+    from the sender's display name instead, since the domain is the
+    sending service, not the sender. Generic/free-mail domains and
+    addresses without a usable domain fall back to ``Individual``.
     """
     domain = extract_domain(email_address)
     if not domain:
@@ -136,6 +268,10 @@ def resolve_brand_from_map(email_address: str, brands: dict[str, str]) -> str:
     for key, value in brands.items():
         if domain.endswith(f".{key}"):
             return value
+    if is_infrastructure_domain(domain):
+        name_brand = derive_brand_from_sender_name(email_address)
+        if name_brand:
+            return name_brand
     return derive_brand_from_domain(domain) or "Individual"
 
 

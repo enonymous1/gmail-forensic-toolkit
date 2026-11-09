@@ -104,6 +104,66 @@ def test_index_update_derives_brand_too(tmp_path: Path) -> None:
     assert by_subject["VetTix"] == "Vettixer"
 
 
+def test_index_build_derives_brand_from_sender_name_for_infrastructure(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "exports"
+    _report(
+        root,
+        "Individual/acme_at_m-sender-sib_com",
+        "2026-07-21_1000_Acme.md",
+        sender="Acme Corp <bounce@12345.m-sender-sib.com>",
+        subject="Acme",
+        date=datetime(2026, 7, 21, 10, 0, tzinfo=timezone.utc),
+        brand="Individual",
+        message_id="brand-esp-1",
+    )
+    index_db.build_index(root)
+    assert _brand_by_subject(root / "index.db")["Acme"] == "Acme Corp"
+
+
+def test_brands_suggest_skips_infrastructure_domains(tmp_path: Path) -> None:
+    root = tmp_path / "exports"
+    _report(
+        root,
+        "Individual/acme_at_m-sender-sib_com",
+        "2026-07-21_1000_Acme.md",
+        sender="Acme Corp <bounce@12345.m-sender-sib.com>",
+        subject="Acme",
+        date=datetime(2026, 7, 21, 10, 0, tzinfo=timezone.utc),
+        brand="Individual",
+        message_id="brand-esp-1",
+    )
+    _report(
+        root,
+        "Individual/slickdeals_at_da_slickdeals_net",
+        "2026-07-21_1001_Slickdeals.md",
+        sender="Slickdeals Alerts <deals@da.slickdeals.net>",
+        subject="Slickdeals",
+        date=datetime(2026, 7, 21, 10, 1, tzinfo=timezone.utc),
+        brand="Individual",
+        message_id="brand-esp-2",
+    )
+    index_db.build_index(root)
+    output = tmp_path / "brands.json"
+    result = runner.invoke(
+        app,
+        [
+            "brands",
+            "suggest",
+            "--exports-dir",
+            str(root),
+            "--output",
+            str(output),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    data = json.loads(output.read_text(encoding="utf-8"))
+    # The infrastructure domain has no single brand (it varies by
+    # sender), so it is not suggested; the ordinary domain is.
+    assert data == {"da.slickdeals.net": "Slickdeals"}
+
+
 def test_brands_suggest_writes_mappings(tmp_path: Path) -> None:
     root = _brand_fixture(tmp_path)
     index_db.build_index(root)

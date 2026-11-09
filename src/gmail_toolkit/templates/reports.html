@@ -7,6 +7,7 @@
     <h2>Reports</h2>
     <form method="get" action="/reports">
       <input type="search" name="q" value="{{ query }}" placeholder="Search sender, subject, brand, type">
+      {% if sender %}<input type="hidden" name="sender" value="{{ sender }}">{% endif %}
       <select name="brand">
         <option value="">All brands</option>
         {% for b in brands %}
@@ -23,7 +24,7 @@
       {% endfor %}
     </ul>
     {% endif %}
-    <p class="meta">{{ total }} report(s){% if brand %} in {{ brand }}{% endif %}{% if query %} matching &ldquo;{{ query }}&rdquo;{% endif %}</p>
+    <p class="meta">{{ total }} report(s){% if brand %} in {{ brand }}{% endif %}{% if sender %} from {{ sender }}{% endif %}{% if query %} matching &ldquo;{{ query }}&rdquo;{% endif %}</p>
   </aside>
   <section class="grid-pane" id="grid-pane">
     {% if reports %}
@@ -43,9 +44,9 @@
       </tbody>
     </table>
     <p class="meta pager">
-      {% if page > 1 %}<a href="/reports?q={{ query | urlencode }}&amp;brand={{ brand | urlencode }}&amp;page={{ page - 1 }}">← Previous</a> {% endif %}
+      {% if page > 1 %}<a href="/reports?q={{ query | urlencode }}&amp;brand={{ brand | urlencode }}{% if sender %}&amp;sender={{ sender | urlencode }}{% endif %}&amp;page={{ page - 1 }}">← Previous</a> {% endif %}
       Page {{ page }} of {{ total_pages }} — {{ total }} report(s)
-      {% if page < total_pages %} <a href="/reports?q={{ query | urlencode }}&amp;brand={{ brand | urlencode }}&amp;page={{ page + 1 }}">Next →</a>{% endif %}
+      {% if page < total_pages %} <a href="/reports?q={{ query | urlencode }}&amp;brand={{ brand | urlencode }}{% if sender %}&amp;sender={{ sender | urlencode }}{% endif %}&amp;page={{ page + 1 }}">Next →</a>{% endif %}
     </p>
     {% else %}
     <p>No reports match. Try clearing the search, or run an archive first.</p>

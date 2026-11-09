@@ -124,13 +124,18 @@ def _page_number(raw: str) -> int:
     return max(page, 1)
 
 
-def _index_where(brand: str = "", query: str = "") -> tuple[str, list[Any]]:
-    """The WHERE clause (and params) the brand/search filters share."""
+def _index_where(
+    brand: str = "", query: str = "", sender: str = ""
+) -> tuple[str, list[Any]]:
+    """The WHERE clause (and params) the brand/sender/search filters share."""
     conditions: list[str] = []
     params: list[Any] = []
     if brand:
         conditions.append("brand = ?")
         params.append(brand)
+    if sender:
+        conditions.append("sender = ?")
+        params.append(sender)
     if query:
         conditions.append(
             "(LOWER(sender) || ' ' || LOWER(subject) || ' ' || LOWER(brand)"
@@ -142,10 +147,14 @@ def _index_where(brand: str = "", query: str = "") -> tuple[str, list[Any]]:
 
 
 def _index_total(
-    connection: sqlite3.Connection, *, brand: str = "", query: str = ""
+    connection: sqlite3.Connection,
+    *,
+    brand: str = "",
+    query: str = "",
+    sender: str = "",
 ) -> int:
     """How many reports the filters match, for pagination."""
-    where, params = _index_where(brand, query)
+    where, params = _index_where(brand, query, sender)
     return connection.execute(
         f"SELECT COUNT(*) FROM messages{where}", params
     ).fetchone()[0]
@@ -172,12 +181,45 @@ def _index_brand_counts(connection: sqlite3.Connection) -> list[tuple[str, int]]
     ]
 
 
+def _index_sender_counts(connection: sqlite3.Connection) -> list[tuple[str, int]]:
+    """Every non-empty sender with its report count, for the senders page.
+
+    Most reports first, so the senders that matter are at the top.
+    """
+    return [
+        (str(row[0]), int(row[1]))
+        for row in connection.execute(
+            "SELECT sender, COUNT(*) FROM messages"
+            " WHERE sender != '' GROUP BY sender"
+            " ORDER BY COUNT(*) DESC, sender"
+        )
+    ]
+
+
+def _index_brand_counts_by_count(
+    connection: sqlite3.Connection,
+) -> list[tuple[str, int]]:
+    """Every non-empty brand with its report count, for the brands page.
+
+    Most reports first, so the brands that matter are at the top.
+    """
+    return [
+        (str(row[0]), int(row[1]))
+        for row in connection.execute(
+            "SELECT brand, COUNT(*) FROM messages"
+            " WHERE brand != '' GROUP BY brand"
+            " ORDER BY COUNT(*) DESC, brand"
+        )
+    ]
+
+
 def _index_page(
     connection: sqlite3.Connection,
     has_epoch: bool,
     *,
     brand: str = "",
     query: str = "",
+    sender: str = "",
     page: int = 1,
 ) -> list[dict[str, Any]]:
     """One page of reports from the index.
@@ -190,7 +232,7 @@ def _index_page(
     runs. SQLite LIKE is ASCII case-insensitive, so a non-ASCII case
     difference can miss here where the file scan would match.
     """
-    where, params = _index_where(brand, query)
+    where, params = _index_where(brand, query, sender)
     order = "date_utc DESC, report_path" if has_epoch else "date DESC, report_path"
     offset = (page - 1) * PAGE_SIZE
     rows = connection.execute(
@@ -370,6 +412,7 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
     def reports() -> str:
         query = request.args.get("q", "").strip()
         brand = request.args.get("brand", "").strip()
+        sender = request.args.get("sender", "").strip()
         page = _page_number(request.args.get("page", "1"))
         state = _index_state(root)
         if state is not None:
@@ -377,7 +420,9 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
             try:
                 # Total first, so an out-of-range page clamps to the
                 # last page instead of rendering empty.
-                total = _index_total(connection, brand=brand, query=query)
+                total = _index_total(
+                    connection, brand=brand, query=query, sender=sender
+                )
                 brands = _index_brands(connection)
                 brand_counts = _index_brand_counts(connection)
                 grand_total = connection.execute(
@@ -386,7 +431,12 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
                 total_pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
                 page = min(page, total_pages)
                 found = _index_page(
-                    connection, has_epoch, brand=brand, query=query, page=page
+                    connection,
+                    has_epoch,
+                    brand=brand,
+                    query=query,
+                    sender=sender,
+                    page=page,
                 )
             finally:
                 connection.close()
@@ -399,6 +449,8 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
             grand_total = len(found)
             if brand:
                 found = [r for r in found if r["brand"] == brand]
+            if sender:
+                found = [r for r in found if r["sender"] == sender]
             if query:
                 lowered = query.lower()
                 found = [
@@ -422,9 +474,54 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
             grand_total=grand_total,
             query=query,
             brand=brand,
+            sender=sender,
             page=page,
             total_pages=total_pages,
             total=total,
+        )
+
+    @app.get("/senders")
+    def senders() -> str:
+        """Every unique sender with its report count, most first."""
+        state = _index_state(root)
+        if state is not None:
+            connection, _has_epoch = state
+            try:
+                rows = _index_sender_counts(connection)
+            finally:
+                connection.close()
+        else:
+            rows = sorted(
+                Counter(
+                    r["sender"] for r in _list_reports(root) if r["sender"]
+                ).items(),
+                key=lambda item: (-item[1], item[0]),
+            )
+        return render_template(
+            "senders.html",
+            exports_dir=str(root),
+            senders=rows,
+        )
+
+    @app.get("/brands")
+    def brands() -> str:
+        """Every unique brand with its report count, most first."""
+        state = _index_state(root)
+        if state is not None:
+            connection, _has_epoch = state
+            try:
+                rows = _index_brand_counts_by_count(connection)
+            finally:
+                connection.close()
+        else:
+            rows = sorted(
+                Counter(r["brand"] for r in _list_reports(root) if r["brand"]).items(),
+                key=lambda item: (-item[1], item[0]),
+            )
+        return render_template(
+            "brands.html",
+            exports_dir=str(root),
+            brands=rows,
         )
 
     @app.get("/report/<path:rel>")

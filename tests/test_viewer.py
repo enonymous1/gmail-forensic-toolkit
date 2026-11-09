@@ -117,6 +117,65 @@ def test_home_shows_counts(exports_dir: Path) -> None:
     assert b"1 calendar event(s)" in response.data
 
 
+def test_home_links_senders_and_brands(exports_dir: Path) -> None:
+    client = create_app(exports_dir).test_client()
+    response = client.get("/")
+    assert response.status_code == 200
+    assert b'href="/senders"' in response.data
+    assert b'href="/brands"' in response.data
+
+
+def test_senders_page_lists_senders_with_counts(exports_dir: Path) -> None:
+    client = create_app(exports_dir).test_client()
+    response = client.get("/senders")
+    assert response.status_code == 200
+    assert b"Fictional Sender" in response.data
+    assert b"Another Sender" in response.data
+    # Each sender links to its reports.
+    assert b'href="/reports?sender=' in response.data
+
+
+def test_brands_page_lists_brands_with_counts(exports_dir: Path) -> None:
+    client = create_app(exports_dir).test_client()
+    response = client.get("/brands")
+    assert response.status_code == 200
+    assert b"Example" in response.data
+    assert b"Other" in response.data
+    assert b'href="/reports?brand=Example"' in response.data
+    assert b'href="/reports?brand=Other"' in response.data
+
+
+def test_reports_sender_filter(exports_dir: Path) -> None:
+    client = create_app(exports_dir).test_client()
+    response = client.get(
+        "/reports",
+        query_string={"sender": "Fictional Sender <sender@example.com>"},
+    )
+    assert response.status_code == 200
+    assert b"Security alert" in response.data
+    assert b"Weekly newsletter" not in response.data
+    assert b"1 report(s)" in response.data
+
+
+def test_senders_and_brands_pages_from_index(tmp_path: Path) -> None:
+    root = _indexed_exports(tmp_path, count=4)
+    client = create_app(root).test_client()
+    response = client.get("/senders")
+    assert response.status_code == 200
+    assert b"Fictional Sender" in response.data
+    assert b"4" in response.data
+    response = client.get("/brands")
+    assert response.status_code == 200
+    assert b"Example" in response.data
+    assert b"Other" in response.data
+    # The index-backed reports page filters by sender too.
+    response = client.get(
+        "/reports",
+        query_string={"sender": "Fictional Sender <sender@example.com>"},
+    )
+    assert b"4 report(s)" in response.data
+
+
 def test_viewer_has_dark_mode_toggle(exports_dir: Path) -> None:
     client = create_app(exports_dir).test_client()
     html = client.get("/").get_data(as_text=True)

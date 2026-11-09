@@ -19,7 +19,11 @@ from typing import Any
 
 import typer
 
-from ..branding import derive_brand_from_domain, load_brands
+from ..branding import (
+    derive_brand_from_domain,
+    is_infrastructure_domain,
+    load_brands,
+)
 from ..index_db import default_db_path, sender_domain_counts
 from ..paths import ensure_directory, write_text_atomic
 
@@ -36,8 +40,11 @@ def suggest_brands(
     Domains come from the search index's senders, counted by
     messages. A domain already covered by the brands file (directly
     or as a subdomain of a mapped domain) is not suggested, and
-    neither is a generic/free-mail domain. Returns a summary with
-    the top suggestions by message count.
+    neither is a generic/free-mail domain or a sending-infrastructure
+    domain (Mailchimp, SendGrid, and the rest): for those the brand
+    comes from each sender's display name at resolve time, not from
+    a domain mapping, so they do not belong in the file. Returns a
+    summary with the top suggestions by message count.
     """
     brands = load_brands(brands_path)
     counts = sender_domain_counts(default_db_path(exports_dir))
@@ -50,6 +57,8 @@ def suggest_brands(
         if domain in brands:
             continue
         if any(domain.endswith(f".{key}") for key in brands):
+            continue
+        if is_infrastructure_domain(domain):
             continue
         brand = derive_brand_from_domain(domain)
         if not brand:

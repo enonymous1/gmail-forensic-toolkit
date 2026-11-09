@@ -14,6 +14,7 @@ carries ``id``. Anything else is treated as absent, never as an error.
 from __future__ import annotations
 
 import base64
+import http.client
 import logging
 import random
 import time
@@ -29,6 +30,18 @@ from .settings import DEFAULT_SETTINGS, Settings
 logger = logging.getLogger(__name__)
 
 RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
+
+# A failed request that never reached the server (or never got an
+# answer back) is transient too: a socket timeout, a dropped
+# connection, a TLS error, a DNS failure, a malformed HTTP response.
+# These are retried the same way as a 5xx, since the next attempt
+# usually succeeds.
+_TRANSIENT_NETWORK_ERRORS = (OSError, http.client.HTTPException)
+
+# Everything execute_with_retry catches: a retryable HttpError, or a
+# network failure. A single tuple so the bare `raise` below stays
+# inside the except block that caught it.
+_RETRYABLE_EXCEPTIONS = (HttpError, *_TRANSIENT_NETWORK_ERRORS)
 _DEFAULT_PAGE_SIZE = DEFAULT_SETTINGS.gmail_page_size
 
 T = TypeVar("T")
@@ -48,6 +61,11 @@ def execute_with_retry(
     wall retries in lockstep and hits it again together; the jitter
     spreads retries out. When *settings* is given it supplies the attempt
     budget and base delay, overriding the explicit arguments.
+
+    Retried: an HttpError with a retryable status (429 / 5xx), and a
+    network failure that never produced a response (socket timeout,
+    dropped connection, TLS or DNS error, malformed HTTP response).
+    A non-retryable HttpError (a 4xx other than 429) is raised at once.
     """
     if settings is not None:
         max_attempts = settings.max_attempts
@@ -57,15 +75,21 @@ def execute_with_retry(
         attempt += 1
         try:
             return execute()
-        except HttpError as exc:
-            status = getattr(exc, "resp", None)
-            status_code = getattr(status, "status", None)
-            if status_code in RETRYABLE_STATUSES and attempt < max_attempts:
+        except _RETRYABLE_EXCEPTIONS as exc:
+            if isinstance(exc, HttpError):
+                status = getattr(exc, "resp", None)
+                status_code = getattr(status, "status", None)
+                retryable = status_code in RETRYABLE_STATUSES
+                label = f"Gmail error {status_code}"
+            else:
+                retryable = True
+                label = f"network error {type(exc).__name__}"
+            if retryable and attempt < max_attempts:
                 delay = base_delay_seconds * (2 ** (attempt - 1))
                 jittered = delay + random.uniform(0, delay * 0.25)
                 logger.warning(
-                    "Transient Gmail error %s; retrying in %.2fs (attempt %s/%s)",
-                    status_code,
+                    "Transient %s; retrying in %.2fs (attempt %s/%s)",
+                    label,
                     jittered,
                     attempt,
                     max_attempts,

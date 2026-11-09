@@ -61,6 +61,41 @@ def test_execute_with_retry_retries_transient_then_succeeds():
     assert attempts["count"] == 3
 
 
+def test_execute_with_retry_retries_socket_timeout_then_succeeds():
+    """A timeout that never produced a response is retried, not fatal."""
+    attempts = {"count": 0}
+
+    def flaky():
+        attempts["count"] += 1
+        if attempts["count"] < 3:
+            raise TimeoutError("The read operation timed out")
+        return "ok"
+
+    assert execute_with_retry(flaky, sleep=lambda _seconds: None) == "ok"
+    assert attempts["count"] == 3
+
+
+def test_execute_with_retry_retries_connection_error_then_succeeds():
+    attempts = {"count": 0}
+
+    def flaky():
+        attempts["count"] += 1
+        if attempts["count"] < 2:
+            raise ConnectionError("Connection reset by peer")
+        return "ok"
+
+    assert execute_with_retry(flaky, sleep=lambda _seconds: None) == "ok"
+    assert attempts["count"] == 2
+
+
+def test_execute_with_retry_reraises_persistent_network_error():
+    def failing():
+        raise TimeoutError("The read operation timed out")
+
+    with pytest.raises(TimeoutError):
+        execute_with_retry(failing, sleep=lambda _seconds: None)
+
+
 def test_execute_with_retry_does_not_retry_client_errors():
     def failing():
         raise _http_error(404)

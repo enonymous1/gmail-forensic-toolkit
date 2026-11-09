@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.30.1. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.31.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -125,7 +125,11 @@ gmail-toolkit index stats
 
 The viewer opens at `http://127.0.0.1:5000` with home counts, a
 searchable report list, per-report HTML, and the label and calendar
-views. `/reports` is a three-pane workspace — sidebar with the brand
+views. The home page's sender and brand counts link to review pages
+(`/senders`, `/brands`) listing every unique sender/brand with its
+report count, most first; each row links to its reports, and
+`/reports` filters by sender (`?sender=`) as well as by brand.
+`/reports` is a three-pane workspace — sidebar with the brand
 list and counts, a dense grid, and an inspector below it that loads
 a clicked report without leaving the page; the divider between grid
 and inspector drags to resize. It follows your system light/dark
@@ -195,6 +199,11 @@ sender domain in the index and writes the derived mappings to
 `brands.json` for review. The same derivation applies at index
 time, so `index build`/`index update` give old reports their
 derived brand in the viewer's filter without moving any files.
+For a sending-infrastructure domain (Mailchimp, SendGrid, and the
+rest), the brand comes from the sender's display name instead of
+the domain, since the domain is the sending service, not the
+sender; `brands suggest` never suggests those domains, because
+their brand varies by sender.
 
 ```json
 {"example.com": "ExampleBrand", "other.com": "OtherBrand"}

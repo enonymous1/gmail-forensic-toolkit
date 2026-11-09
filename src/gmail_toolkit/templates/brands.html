@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Brands — Gmail Forensic Toolkit{% endblock %}
+{% block content %}
+<h1>Brands</h1>
+{% if brands %}
+<p class="meta"><span id="brand-count">{{ brands | length }} brand(s)</span></p>
+<input type="search" id="brand-filter" class="labels-filter" placeholder="Filter by brand" aria-label="Filter brands by name">
+<table class="labels">
+  <thead><tr><th>Brand</th><th class="num">Reports</th></tr></thead>
+  <tbody id="brand-rows">
+  {% for brand, count in brands %}
+  <tr>
+    <td><a href="/reports?brand={{ brand | urlencode }}">{{ brand }}</a></td>
+    <td class="num">{{ count }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<script>
+  (function () {
+    var input = document.getElementById("brand-filter");
+    var rows = document.getElementById("brand-rows").rows;
+    var count = document.getElementById("brand-count");
+    var total = rows.length;
+    input.addEventListener("input", function () {
+      var query = input.value.toLowerCase();
+      var shown = 0;
+      for (var i = 0; i < rows.length; i++) {
+        var match = rows[i].cells[0].textContent.toLowerCase().indexOf(query) !== -1;
+        rows[i].style.display = match ? "" : "none";
+        if (match) shown++;
+      }
+      count.textContent = query
+        ? shown + " of " + total + " brand(s)"
+        : total + " brand(s)";
+    });
+  })();
+</script>
+{% else %}
+<p>No brands found. Run an archive or import first.</p>
+{% endif %}
+{% endblock %}

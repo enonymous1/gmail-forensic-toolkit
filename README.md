@@ -455,7 +455,10 @@ brand, sender, subject, and body. A build reports progress to stderr —
 the total up front, then every 1,000 reports with a percentage — so a
 long build never sits silent; `index update` reports the same way over
 the reports it actually has to re-parse, and `--quiet` suppresses it
-on both. `index search <terms>` searches it
+on both. Frontmatter is parsed with PyYAML's C loader when libyaml is
+present (the normal case, including the Windows wheels), falling back
+to the pure-Python loader otherwise — the index it builds is identical
+either way. `index search <terms>` searches it
 (terms are ANDed; FTS operators in the query are dropped, not
 interpreted), with `--brand`, `--sender`, `--domain`, `--ip`, `--url`,
 `--hash`, `--tag`, `--participant`, `--label`, and `--limit` filters.

@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+import yaml
 from typer.testing import CliRunner
 
 from gmail_toolkit import index_db
@@ -611,3 +612,71 @@ def test_build_cli_progress_and_quiet(tmp_path: Path) -> None:
     combined = result.output + getattr(result, "stderr", "")
     assert "Indexing" not in combined
     assert "Indexed 100 message(s)" in result.output
+
+
+def test_yaml_load_matches_safe_load() -> None:
+    # The gnarly values frontmatter actually carries: a sha256 value
+    # that must stay a string, lists, a colon in a quoted subject,
+    # empty strings, and unicode.
+    frontmatter = yaml.safe_dump(
+        {
+            "Brand": "Example",
+            "Sender": "Fictional Sender <sender@example.com>",
+            "Subject": "Re: budget: Q3 (final)",
+            "AttachmentSha256": ["report.pdf (sha256: " + "a" * 64 + ")"],
+            "Urls": ["https://example.com/a?b=1&c=2"],
+            "Domains": ["example.com"],
+            "Labels": ["INBOX", "Work"],
+            "Cc": "",
+            "Notes": "café ☕",
+        },
+        sort_keys=False,
+    )
+    assert index_db._yaml_load(frontmatter) == yaml.safe_load(frontmatter)
+
+
+def test_yaml_load_falls_back_without_c_loader(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(yaml, "CSafeLoader", None, raising=False)
+    text = yaml.safe_dump({"Subject": "fallback", "Labels": ["INBOX"]})
+    assert index_db._yaml_load(text) == {"Subject": "fallback", "Labels": ["INBOX"]}
+
+
+def _index_dump(db_path: Path) -> dict[str, list[str]]:
+    """Content rows of the index, minus the manifest columns.
+
+    ``mtime``/``size`` differ between two builds of the same reports,
+    so they are excluded; everything else must match exactly.
+    """
+    connection = sqlite3.connect(db_path)
+    try:
+        columns = [
+            row[1]
+            for row in connection.execute("PRAGMA table_info(messages)")
+            if row[1] not in ("mtime", "size")
+        ]
+        return {
+            "messages": sorted(
+                repr(row)
+                for row in connection.execute(
+                    f"SELECT {', '.join(columns)} FROM messages"
+                )
+            ),
+            "messages_fts": sorted(
+                repr(row) for row in connection.execute("SELECT * FROM messages_fts")
+            ),
+            "participants": sorted(
+                repr(row) for row in connection.execute("SELECT * FROM participants")
+            ),
+        }
+    finally:
+        connection.close()
+
+
+def test_build_index_c_loader_matches_safe_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _many_reports(tmp_path, 500)
+    index_db.build_index(root, root / "c.db")
+    monkeypatch.setattr(index_db, "_yaml_load", yaml.safe_load)
+    index_db.build_index(root, root / "py.db")
+    assert _index_dump(root / "c.db") == _index_dump(root / "py.db")

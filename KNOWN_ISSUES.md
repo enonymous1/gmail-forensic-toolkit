@@ -1,0 +1,48 @@
+# Known issues
+
+A running record of problems that are not fixed in code — server-side
+failures, upstream bugs, and limits that affect use — so they are not
+lost between sessions. When an issue is fixed, remove its entry here
+(the fix itself is recorded in `CHANGELOG.md`); while it is open, the
+entry holds what is known and what to do about it.
+
+## Gmail filters list returns 503 for this account
+
+- **Status:** Open — server-side, no toolkit workaround.
+- **Observed:** 2026-11-09.
+- **Symptom:** `gmail-toolkit filters list` cannot list filters, and
+  the viewer Filters page stays empty. The
+  `users.settings.filters.list` endpoint takes ~65 seconds to answer
+  and then returns HTTP 503 "The service is currently unavailable"
+  (`backendError`). The failure is persistent: four attempts across
+  two sessions ~30 minutes apart all returned 503.
+- **What the toolkit does:** since 2.32.1 the service timeout is
+  120s (`Settings.http_timeout_seconds`), so the call waits long
+  enough for the server's answer and surfaces the real 503 (which
+  `execute_with_retry` retries) instead of timing out at 60s and
+  looking like a network failure.
+- **Why it is not a toolkit bug:** the authenticated labels list for
+  the same account returns 829 KB in under a second, and the same
+  filters call fails identically through the toolkit's wrapper and
+  through plain httplib2 with a hand-built token. The transport, the
+  token, and the auth wrapper are all fine; the filters endpoint
+  itself fails for this account.
+- **Impact:** `exports/filters/filters.json` cannot be written, and
+  the viewer Filters page has nothing to show.
+- **Next step:** check Gmail → Settings → See all settings → Filters
+  and Blocked Addresses in the browser — if that page also fails, it
+  is definitively server-side for the account. Otherwise retry
+  `filters list` later; a 503 is Google's "try again later" and may
+  clear on its own. There is no alternative API that lists filters.
+
+## Live operations not yet exercised
+
+Not defects — steps that have never been run against a live account,
+so they are unverified until they are:
+
+- `organize apply` (the dry run was exercised; the live apply was
+  not). Run `organize apply --dry-run` first, as in `WORKFLOW.md`.
+- Live Gmail archive and Calendar export (`archive sender`,
+  `calendar export`). All prior work on this account was offline
+  Takeout import; the only live API calls made so far are the labels
+  list (works) and the filters list (503, above).

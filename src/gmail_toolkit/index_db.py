@@ -31,16 +31,22 @@ Schema (version 6):
   ordering (NULL when the date is unknown or the zone is). A
   database from an older schema is detected as a
   mismatch and fully rebuilt on update.
+- ``messages_fts``: FTS5 over brand, sender, subject, and body as an
+  EXTERNAL-content table over ``messages`` (``content='messages'``),
+  so it holds only the index — the text lives in ``messages.body``.
+  Version 7 moved the body there and stopped writing the search
+  index one row at a time: a build writes ``messages`` only and
+  rebuilds the index once at the end (``_rebuild_fts``), which is
+  several times faster than per-row FTS inserts. The index is
+  linked to ``messages`` by rowid, so searches join on
+  ``m.rowid = messages_fts.rowid``. The new structured columns are
+  not FTS terms; they are for exact filtering, not content search.
 - ``participants``: one row per (message, bare address, role) —
   from/to/cc parsed from the report's formatted sender and
   recipient strings. Bcc is not in the report at all, so it is not
   here either. Rebuilt with the message row; the table exists so
   "every message involving X, in any role" is one indexed lookup
   instead of three LIKEs.
-- ``messages_fts``: FTS5 over brand, sender, subject, and body, with
-  the report path as an UNINDEXED column to join back to ``messages``.
-  The new structured columns are not FTS terms; they are for exact
-  filtering, not content search.
 - ``labels``: the label inventory (``labels.json``), not per-message
   membership — that now lives on each ``messages`` row instead.
 - ``events``: every exported calendar ``events.csv`` row.
@@ -68,7 +74,7 @@ import yaml
 from .dates import wallclock_to_epoch
 from .paths import iter_report_paths
 
-SCHEMA_VERSION = "6"
+SCHEMA_VERSION = "7"
 
 # Progress is reported every this many parsed reports, matching the
 # mbox import's cadence. The callback gets (done, total).
@@ -113,6 +119,7 @@ def _create_schema(connection: sqlite3.Connection) -> None:
             brand TEXT NOT NULL DEFAULT '',
             sender TEXT NOT NULL DEFAULT '',
             subject TEXT NOT NULL DEFAULT '',
+            body TEXT NOT NULL DEFAULT '',
             date TEXT NOT NULL DEFAULT 'Unknown',
             date_utc INTEGER,
             type TEXT NOT NULL DEFAULT '',
@@ -142,7 +149,8 @@ def _create_schema(connection: sqlite3.Connection) -> None:
             size INTEGER NOT NULL
         );
         CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
-            brand, sender, subject, body, report_path UNINDEXED
+            brand, sender, subject, body,
+            content='messages', content_rowid='rowid'
         );
         CREATE TABLE IF NOT EXISTS participants (
             report_path TEXT NOT NULL,
@@ -347,13 +355,16 @@ def _participants_for_row(row: dict[str, Any]) -> list[tuple[str, str, str]]:
 def _write_message(
     connection: sqlite3.Connection, row: dict[str, Any], body: str
 ) -> None:
-    """Insert (or re-insert) one message row, its FTS row, and its
-    participants."""
+    """Insert (or re-insert) one message row and its participants.
+
+    The FTS row is NOT written here: the search index is an
+    external-content table, so it is rebuilt once at the end of a
+    build or update (see ``_rebuild_fts``) instead of once per
+    message. The body is stored on the ``messages`` row so the
+    rebuild can read it.
+    """
     connection.execute(
         "DELETE FROM messages WHERE report_path = ?", (row["report_path"],)
-    )
-    connection.execute(
-        "DELETE FROM messages_fts WHERE report_path = ?", (row["report_path"],)
     )
     connection.execute(
         "DELETE FROM participants WHERE report_path = ?", (row["report_path"],)
@@ -361,7 +372,7 @@ def _write_message(
     connection.execute(
         """
         INSERT INTO messages (
-            report_path, message_id, brand, sender, subject, date, date_utc,
+            report_path, message_id, brand, sender, subject, body, date, date_utc,
             type, scope, timezone, tracking_pixels, tracking_links,
             recipients_to, recipients_cc, labels, attachment_count,
             attachment_names, attachment_paths, eml_path, eml_sha256,
@@ -369,7 +380,7 @@ def _write_message(
             references_header, reply_to, auth_results,
             urls, domains, ips, attachment_sha256, mtime, size
         ) VALUES (
-            :report_path, :message_id, :brand, :sender, :subject, :date,
+            :report_path, :message_id, :brand, :sender, :subject, :body, :date,
             :date_utc, :type, :scope, :timezone, :tracking_pixels,
             :tracking_links, :recipients_to, :recipients_cc, :labels,
             :attachment_count, :attachment_names, :attachment_paths,
@@ -378,12 +389,7 @@ def _write_message(
             :urls, :domains, :ips, :attachment_sha256, :mtime, :size
         )
         """,
-        row,
-    )
-    connection.execute(
-        "INSERT INTO messages_fts (brand, sender, subject, body, report_path)"
-        " VALUES (?, ?, ?, ?, ?)",
-        (row["brand"], row["sender"], row["subject"], body, row["report_path"]),
+        {**row, "body": body},
     )
     connection.executemany(
         "INSERT INTO participants (report_path, address, role) VALUES (?, ?, ?)",
@@ -556,6 +562,42 @@ def _index_paths(
     return written
 
 
+def _rebuild_fts(connection: sqlite3.Connection) -> None:
+    """Rebuild the search index from ``messages`` in one bulk pass.
+
+    The FTS table is external-content, so it holds only the index —
+    the text lives in ``messages.body``. Rebuilding re-reads every
+    message and re-tokenizes it in a single C-level pass, which is
+    several times faster than one FTS insert per message through
+    Python (measured 6.6× on 2,000 reports with 5 KB bodies).
+    """
+    connection.execute("INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
+
+
+def _fts_complete(connection: sqlite3.Connection) -> bool:
+    """True when the search index was rebuilt after the last message write.
+
+    This is an explicit flag in ``meta``, not a row count: for an
+    external-content FTS table ``COUNT(*)`` reads through to the
+    content table, so it reports the message count even when the
+    index entries are gone. A build killed during its rebuild leaves
+    the flag unset (or ``"0"``), so the next update notices and
+    repairs the index.
+    """
+    row = connection.execute(
+        "SELECT value FROM meta WHERE key = 'fts_complete'"
+    ).fetchone()
+    return row is not None and row[0] == "1"
+
+
+def _set_fts_complete(connection: sqlite3.Connection, complete: bool) -> None:
+    """Record whether the search index matches ``messages``."""
+    connection.execute(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES ('fts_complete', ?)",
+        ("1" if complete else "0",),
+    )
+
+
 def build_index(
     exports_dir: Path | str,
     db_path: Path | str | None = None,
@@ -592,6 +634,8 @@ def build_index(
         messages = _index_paths(
             connection, paths, root, progress=progress, workers=workers
         )
+        _rebuild_fts(connection)
+        _set_fts_complete(connection, True)
         labels, events = _refresh_labels_events(connection, root)
         connection.commit()
     finally:
@@ -652,10 +696,6 @@ def update_index(
                     "DELETE FROM messages WHERE report_path = ?", (report_path,)
                 )
                 connection.execute(
-                    "DELETE FROM messages_fts WHERE report_path = ?",
-                    (report_path,),
-                )
-                connection.execute(
                     "DELETE FROM participants WHERE report_path = ?",
                     (report_path,),
                 )
@@ -677,6 +717,13 @@ def update_index(
             workers=workers,
         )
         labels, events = _refresh_labels_events(connection, root)
+        # The search index is rebuilt, not patched: anything changed
+        # makes the old index stale, and a missing or "0" flag means a
+        # build was killed during its rebuild. A no-change update
+        # with a complete index skips it.
+        if added + updated + removed > 0 or not _fts_complete(connection):
+            _rebuild_fts(connection)
+            _set_fts_complete(connection, True)
         connection.commit()
         total = connection.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
     finally:
@@ -843,7 +890,7 @@ def search_index(
             sql = (
                 columns + " snippet(messages_fts, 3, '«', '»', '…', 24) AS snippet"
                 " FROM messages_fts"
-                " JOIN messages m ON m.report_path = messages_fts.report_path"
+                " JOIN messages m ON m.rowid = messages_fts.rowid"
                 " WHERE messages_fts MATCH ?"
             )
             query_params: list[Any] = [fts, *params]

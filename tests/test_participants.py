@@ -178,7 +178,7 @@ def test_update_rebuilds_v5_database(tmp_path: Path) -> None:
     version = connection.execute(
         "SELECT value FROM meta WHERE key = 'schema_version'"
     ).fetchone()[0]
-    assert version == "6"
+    assert version == "7"
     columns = [row[1] for row in connection.execute("PRAGMA table_info(messages)")]
     assert "date_utc" in columns
     row = connection.execute(

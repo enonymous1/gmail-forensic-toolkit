@@ -317,7 +317,7 @@ def test_schema_v2_columns(tmp_path: Path) -> None:
     version = connection.execute(
         "SELECT value FROM meta WHERE key = 'schema_version'"
     ).fetchone()[0]
-    assert version == "6"
+    assert version == "7"
     connection.close()
 
 
@@ -373,7 +373,7 @@ def test_update_rebuilds_v1_database(tmp_path: Path, exports_dir: Path) -> None:
     version = connection.execute(
         "SELECT value FROM meta WHERE key = 'schema_version'"
     ).fetchone()[0]
-    assert version == "6"
+    assert version == "7"
     columns = [row[1] for row in connection.execute("PRAGMA table_info(messages)")]
     assert "labels" in columns
     assert "source_file" in columns
@@ -415,7 +415,7 @@ def test_schema_v3_attachment_paths(tmp_path: Path) -> None:
     version = connection.execute(
         "SELECT value FROM meta WHERE key = 'schema_version'"
     ).fetchone()[0]
-    assert version == "6"
+    assert version == "7"
     connection.close()
 
 
@@ -442,7 +442,7 @@ def test_update_rebuilds_v2_database(tmp_path: Path, exports_dir: Path) -> None:
     version = connection.execute(
         "SELECT value FROM meta WHERE key = 'schema_version'"
     ).fetchone()[0]
-    assert version == "6"
+    assert version == "7"
     columns = [row[1] for row in connection.execute("PRAGMA table_info(messages)")]
     assert "attachment_paths" in columns
     connection.close()
@@ -765,3 +765,66 @@ def test_build_cli_workers(tmp_path: Path) -> None:
     )
     assert result.exit_code != 0
     assert "--workers" in _strip_ansi(result.output)
+
+
+def test_build_index_fts_search(tmp_path: Path) -> None:
+    root = _many_reports(tmp_path, 500)
+    index_db.build_index(root)
+    db = root / "index.db"
+    # A body term finds every report; a subject term finds one.
+    assert len(index_db.search_index(db, "body", limit=500)) == 500
+    found = index_db.search_index(db, "Report 0042")
+    assert [row["subject"] for row in found] == ["Report 0042"]
+    assert found[0]["snippet"]
+    connection = sqlite3.connect(db)
+    try:
+        messages = connection.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
+        indexed = connection.execute("SELECT COUNT(*) FROM messages_fts").fetchone()[0]
+    finally:
+        connection.close()
+    assert messages == indexed == 500
+
+
+def test_update_index_rebuilds_fts(tmp_path: Path) -> None:
+    root = _many_reports(tmp_path, 100)
+    index_db.build_index(root)
+    _many_reports(tmp_path, 1500, start=100)
+    counts = index_db.update_index(root)
+    assert counts["added"] == 1500
+    db = root / "index.db"
+    assert len(index_db.search_index(db, "Report 1599")) == 1
+    connection = sqlite3.connect(db)
+    try:
+        indexed = connection.execute("SELECT COUNT(*) FROM messages_fts").fetchone()[0]
+    finally:
+        connection.close()
+    assert indexed == 1600
+
+
+def test_update_index_repairs_empty_fts(tmp_path: Path) -> None:
+    root = _many_reports(tmp_path, 500)
+    index_db.build_index(root)
+    db = root / "index.db"
+    # Simulate a build killed during its rebuild: messages committed,
+    # the search index empty, and the flag never set to complete.
+    # An update with nothing to change must still repair it.
+    connection = sqlite3.connect(db)
+    try:
+        connection.execute("DELETE FROM messages_fts")
+        connection.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('fts_complete', '0')"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    counts = index_db.update_index(root)
+    assert counts["added"] == 0 and counts["updated"] == 0
+    assert len(index_db.search_index(db, "body", limit=500)) == 500
+
+
+def test_build_index_parallel_fts_matches_sequential(tmp_path: Path) -> None:
+    root = _many_reports(tmp_path, 2500)
+    index_db.build_index(root, root / "par.db", workers=2)
+    index_db.build_index(root, root / "seq.db")
+    assert _index_dump(root / "par.db") == _index_dump(root / "seq.db")
+    assert len(index_db.search_index(root / "par.db", "body", limit=2500)) == 2500

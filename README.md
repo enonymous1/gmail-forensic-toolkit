@@ -463,7 +463,11 @@ while one process writes (SQLite has a single writer); measured ~1.2×
 with 4 workers on small reports, less when bodies are large, since the
 write side dominates. The database is committed every 1,000 reports,
 so a build killed part-way leaves a valid partial index — run
-`index update` to complete it. `index search <terms>` searches it
+`index update` to complete it. The search index is an external-content
+FTS5 table: a build writes the messages and rebuilds the index once at
+the end (several times faster than one search insert per message), and
+`index update` rebuilds it when anything changed — or when a previous
+build was interrupted mid-rebuild. `index search <terms>` searches it
 (terms are ANDed; FTS operators in the query are dropped, not
 interpreted), with `--brand`, `--sender`, `--domain`, `--ip`, `--url`,
 `--hash`, `--tag`, `--participant`, `--label`, and `--limit` filters.

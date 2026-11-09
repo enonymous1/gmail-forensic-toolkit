@@ -195,6 +195,18 @@ def html_to_text(html: str) -> str:
     return " ".join(text.split())
 
 
+def _unfold_header_value(raw: str) -> str:
+    """Unfold a header value: a line break plus following whitespace
+    is a fold (RFC 5322), so it becomes a single space.
+
+    Gmail folds long X-Gmail-Labels values across lines; without
+    this the CSV reader below treats an unquoted newline as the end
+    of the record and silently drops every label after it.
+    """
+    normalised = raw.replace("\r\n", "\n").replace("\r", "\n")
+    return re.sub(r"\n[ \t]*", " ", normalised)
+
+
 def parse_gmail_labels(raw: str) -> list[str]:
     """Split an ``X-Gmail-Labels`` header value into label names.
 
@@ -210,10 +222,11 @@ def parse_gmail_labels(raw: str) -> list[str]:
     """
     if not raw.strip():
         return []
+    unfolded = _unfold_header_value(raw)
     try:
-        labels = next(csv.reader(io.StringIO(raw), skipinitialspace=True))
+        labels = next(csv.reader(io.StringIO(unfolded), skipinitialspace=True))
     except csv.Error:
-        labels = raw.split(",")
+        labels = unfolded.split(",")
     return [label.strip() for label in labels if label.strip()]
 
 

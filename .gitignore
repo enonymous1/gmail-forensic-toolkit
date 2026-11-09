@@ -66,6 +66,8 @@ Thumbs.db
 # Exports contain real mailbox content; they must never be committed.
 credentials/
 exports/
+# The Takeout mailbox itself (tens of GB of real mail); never committed.
+takeout/
 *.bak
 # Import journals (one JSON record per message outcome) are audit logs,
 # not source; they are huge and nothing reads them back.

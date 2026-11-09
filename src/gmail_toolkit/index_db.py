@@ -544,7 +544,7 @@ def repair_report_labels(
     reports, so a long run never sits silent. Returns counts plus up
     to five sample changes (report path, old labels, new labels).
     """
-    from .mbox_parser import parse_gmail_labels
+    from .mbox_parser import _unfold_header_value, parse_gmail_labels
 
     counts = {"checked": 0, "changed": 0, "unchanged": 0, "skipped": 0, "failed": 0}
     samples: list[dict[str, Any]] = []
@@ -569,15 +569,21 @@ def repair_report_labels(
         if not isinstance(labels, list):
             counts["skipped"] += 1
             continue
-        repaired = parse_gmail_labels(", ".join(str(item) for item in labels))
-        if len(repaired) >= len(labels):
-            # No quoted field was split apart: either the labels are
-            # already correct, or a re-parse would only split a label
-            # on an inner comma or strip its quotes (joining correct
-            # labels does not round-trip through CSV). A genuine repair
-            # merges fragments, so it always has fewer items. Without
-            # this guard a second run would corrupt what the first
-            # run fixed.
+        # A stored label can carry a literal newline from a folded
+        # header (e.g. "Category\n Updates"). Unfold it first, or
+        # the CSV parse below treats the newline as the end of the
+        # record and drops every label after it.
+        unfolded = [_unfold_header_value(str(item)) for item in labels]
+        repaired = parse_gmail_labels(", ".join(unfolded))
+        # A merge (fewer items) means fragments joined back into
+        # whole labels. Otherwise no quoted field was split apart:
+        # either the labels are already correct, or a re-parse would
+        # only split a label on an inner comma or strip its quotes
+        # (joining correct labels does not round-trip through CSV).
+        # Keep the unfolded labels; without this guard a second run
+        # would corrupt what the first run fixed.
+        final = repaired if len(repaired) < len(unfolded) else unfolded
+        if final == labels:
             counts["unchanged"] += 1
             continue
         if dry_run:
@@ -587,7 +593,7 @@ def repair_report_labels(
                     {
                         "report": path.relative_to(root).as_posix(),
                         "old": labels,
-                        "new": repaired,
+                        "new": final,
                     }
                 )
             continue
@@ -603,7 +609,7 @@ def repair_report_labels(
         if closing == -1:
             counts["skipped"] += 1
             continue
-        new_frontmatter = _replace_labels_block(original[4:closing], repaired)
+        new_frontmatter = _replace_labels_block(original[4:closing], final)
         if new_frontmatter is None:
             counts["skipped"] += 1
             continue
@@ -616,7 +622,7 @@ def repair_report_labels(
             _restore_report(path, original)
             counts["failed"] += 1
             continue
-        if check_labels != repaired:
+        if check_labels != final:
             _restore_report(path, original)
             counts["failed"] += 1
             continue
@@ -626,7 +632,7 @@ def repair_report_labels(
                 {
                     "report": path.relative_to(root).as_posix(),
                     "old": labels,
-                    "new": repaired,
+                    "new": final,
                 }
             )
     return {**counts, "samples": samples}

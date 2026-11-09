@@ -392,6 +392,20 @@ def test_gmail_labels_csv_quoted_with_comma() -> None:
     assert parse_gmail_labels("INBOX, SENT, Work") == ["INBOX", "SENT", "Work"]
     assert parse_gmail_labels("") == []
     assert parse_gmail_labels("   ") == []
+    # A folded header: the line break plus following whitespace is a
+    # fold, not a separator. Without unfolding, the CSV reader treats
+    # the newline as the end of the record and drops every label
+    # after it (seen on a real dry run: the sender label vanished).
+    assert parse_gmail_labels(
+        'Archived, Important, Opened, "Category\n Updates", '
+        "Amazon/account-update@amazon.com"
+    ) == [
+        "Archived",
+        "Important",
+        "Opened",
+        "Category Updates",
+        "Amazon/account-update@amazon.com",
+    ]
 
 
 def test_parser_carries_csv_quoted_labels() -> None:

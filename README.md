@@ -42,7 +42,9 @@ What it does, in one line each:
   before 2.26.0 carry labels split naively on commas; `labels repair`
   fixes those in place (dry-run first), rewriting only the Labels
   block in each report's frontmatter. It reports progress to stderr
-  every 1,000 reports (`--quiet` suppresses it).
+  every 1,000 reports (`--quiet` suppresses it), and unfolds labels
+  carrying a folded-header newline (e.g. `Category Updates`) instead
+  of dropping the labels after it.
 - **Calendar** — export Google Calendar data as CSV. `calendar calendars`
   lists every calendar, `calendar upcoming` exports the next events on one
   calendar, and `calendar events --all` exports every event of every

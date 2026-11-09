@@ -515,3 +515,45 @@ def test_labels_repair_cli_reports_progress(tmp_path: Path) -> None:
     )
     assert result.exit_code == 0, result.output
     assert "Repairing" not in result.output
+
+
+def test_labels_repair_unfolds_folded_labels(tmp_path: Path) -> None:
+    """A stored label carrying a fold newline ("Category\\n Updates")
+    is unfolded to "Category Updates" and the sender label after it
+    is kept — not dropped, as the pre-fix repair did."""
+    root = tmp_path / "exports"
+    sender_dir = ensure_directory(root / "Example" / "sender_at_example_com")
+    (sender_dir / "2026-07-21_1000_Report0000.md").write_text(
+        _make_report(
+            sender="Fictional Sender <sender@example.com>",
+            subject="Report 0000",
+            date=datetime(2026, 7, 21, 10, 0, tzinfo=timezone.utc),
+            brand="Example",
+            body_plain="body 0",
+            message_id="prog-0",
+            labelids=[
+                "Archived",
+                "Important",
+                "Opened",
+                "Category\n Updates",
+                "Amazon/account-update@amazon.com",
+            ],
+        ),
+        encoding="utf-8",
+    )
+    result = runner.invoke(app, ["labels", "repair", "--exports-dir", str(root)])
+    assert result.exit_code == 0, result.output
+    assert "1 changed, 0 unchanged" in result.output
+    assert _report_labels(root) == [
+        [
+            "Archived",
+            "Important",
+            "Opened",
+            "Category Updates",
+            "Amazon/account-update@amazon.com",
+        ]
+    ]
+    # Idempotent: a second run changes nothing.
+    result = runner.invoke(app, ["labels", "repair", "--exports-dir", str(root)])
+    assert result.exit_code == 0, result.output
+    assert "0 changed, 1 unchanged" in result.output

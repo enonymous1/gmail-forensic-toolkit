@@ -38,7 +38,10 @@ What it does, in one line each:
   the imported Takeout — no API call, no OAuth — counting the Labels each
   report carries (fast from the search index, otherwise by walking the
   reports). Its IDs are the label names (Takeout carries names, not
-  Gmail's opaque IDs) and unread counts are blank.
+  Gmail's opaque IDs) and unread counts are blank. Reports imported
+  before 2.26.0 carry labels split naively on commas; `labels repair`
+  fixes those in place (dry-run first), rewriting only the Labels
+  block in each report's frontmatter.
 - **Calendar** — export Google Calendar data as CSV. `calendar calendars`
   lists every calendar, `calendar upcoming` exports the next events on one
   calendar, and `calendar events --all` exports every event of every
@@ -178,6 +181,11 @@ gmail-toolkit labels inventory
 gmail-toolkit labels details
 # Offline, from the imported Takeout only — no API call:
 gmail-toolkit labels from-takeout
+# Repair pre-2.26.0 imports whose labels were split naively on commas
+# (dry-run first, then index update to load the corrected labels):
+gmail-toolkit labels repair --dry-run
+gmail-toolkit labels repair
+gmail-toolkit index update
 
 # Calendar exports (read-only; delete credentials/token.json first if your
 # stored token predates the Calendar scope)

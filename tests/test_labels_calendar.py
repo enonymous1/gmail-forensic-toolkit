@@ -389,3 +389,103 @@ def test_labels_from_takeout_empty_exports(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
     data = json.loads((root / "labels" / "labels.json").read_text(encoding="utf-8"))
     assert data == []
+
+
+def _mangled_reports(tmp_path: Path) -> Path:
+    """Reports whose Labels are the pre-2.26.0 naive-split fragments."""
+    root = tmp_path / "exports"
+    sender_dir = ensure_directory(root / "Example" / "sender_at_example_com")
+    label_sets = [
+        ["INBOX", '"""Rogers', 'Inc"" <rogers@example.com>"', "SENT"],
+        ["INBOX", "Work"],
+        ['"Work', 'Personal"'],
+    ]
+    for i, labelids in enumerate(label_sets):
+        (sender_dir / f"2026-07-21_1000_Report{i:04d}.md").write_text(
+            _make_report(
+                sender="Fictional Sender <sender@example.com>",
+                subject=f"Report {i:04d}",
+                date=datetime(2026, 7, 21, 10, 0, tzinfo=timezone.utc),
+                brand="Example",
+                body_plain=f"body {i}",
+                message_id=f"prog-{i}",
+                labelids=labelids,
+            ),
+            encoding="utf-8",
+        )
+    return root
+
+
+def _report_labels(root: Path) -> list[list[str]]:
+    labels = []
+    for path in sorted(root.rglob("*.md")):
+        row, _body = index_db._parse_report_file(path, root)
+        labels.append(json.loads(row["labels"]))
+    return labels
+
+
+def test_labels_repair_fixes_mangled_labels(tmp_path: Path) -> None:
+    root = _mangled_reports(tmp_path)
+    before = _report_labels(root)
+    assert before[0][1] == '"""Rogers'
+    result = runner.invoke(app, ["labels", "repair", "--exports-dir", str(root)])
+    assert result.exit_code == 0, result.output
+    assert "2 changed, 1 unchanged" in result.output
+    after = _report_labels(root)
+    assert after == [
+        ["INBOX", '"Rogers, Inc" <rogers@example.com>', "SENT"],
+        ["INBOX", "Work"],
+        ["Work, Personal"],
+    ]
+    # Nothing else in the reports changed: same rows, same bodies.
+    for path in sorted(root.rglob("*.md")):
+        row, body = index_db._parse_report_file(path, root)
+        assert row["brand"] == "Example"
+        assert row["sender"] == "Fictional Sender <sender@example.com>"
+        assert body.startswith("body ")
+
+
+def test_labels_repair_dry_run_writes_nothing(tmp_path: Path) -> None:
+    root = _mangled_reports(tmp_path)
+    before = _report_labels(root)
+    result = runner.invoke(
+        app, ["labels", "repair", "--exports-dir", str(root), "--dry-run"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "2 would change" in result.output
+    assert "Dry run" in result.output
+    assert _report_labels(root) == before
+
+
+def test_labels_repair_is_idempotent(tmp_path: Path) -> None:
+    root = _mangled_reports(tmp_path)
+    assert (
+        runner.invoke(app, ["labels", "repair", "--exports-dir", str(root)]).exit_code
+        == 0
+    )
+    # A second run must not split or strip the corrected labels.
+    result = runner.invoke(app, ["labels", "repair", "--exports-dir", str(root)])
+    assert result.exit_code == 0, result.output
+    assert "0 changed, 3 unchanged" in result.output
+    assert _report_labels(root) == [
+        ["INBOX", '"Rogers, Inc" <rogers@example.com>', "SENT"],
+        ["INBOX", "Work"],
+        ["Work, Personal"],
+    ]
+
+
+def test_labels_repair_limit(tmp_path: Path) -> None:
+    root = _mangled_reports(tmp_path)
+    result = runner.invoke(
+        app, ["labels", "repair", "--exports-dir", str(root), "--limit", "1"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "1 report(s) checked" in result.output
+
+
+def test_labels_repair_refuses_missing_exports_dir(tmp_path: Path) -> None:
+    result = runner.invoke(
+        app, ["labels", "repair", "--exports-dir", str(tmp_path / "no-exports")]
+    )
+    assert result.exit_code != 0
+    assert "No exports directory" in result.output

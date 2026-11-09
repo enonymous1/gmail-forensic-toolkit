@@ -17,7 +17,11 @@ import typer
 
 from ..auth import get_gmail_service
 from ..gmail_api import fetch_label_details, list_labels
-from ..index_db import count_labels_from_index, count_labels_from_reports
+from ..index_db import (
+    count_labels_from_index,
+    count_labels_from_reports,
+    repair_report_labels,
+)
 from ..paths import ensure_directory, sanitize_filename, write_text_atomic
 from ..services import GmailService
 
@@ -186,6 +190,56 @@ def from_takeout(
         typer.echo(f"{skipped} report(s) could not be read and were skipped.")
     typer.echo("Note: unread counts are not recorded by an import, so they are blank.")
     typer.echo("Run `index update` to load this inventory into the search index.")
+
+
+@app.command()
+def repair(
+    exports_dir: Path = typer.Option(
+        Path("exports"),
+        "--exports-dir",
+        help="Directory holding the imported reports.",
+    ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Report what would change without writing anything.",
+    ),
+    limit: int | None = typer.Option(
+        None,
+        "--limit",
+        help="Repair at most N reports (trial on a subset).",
+    ),
+) -> None:
+    """Repair CSV-mangled Labels in the imported reports.
+
+    Reports imported before 2.26.0 carry labels split naively on ",",
+    so a label containing a comma or a double-quote came out as
+    fragments. This joins each report's fragments back into the
+    original header and re-parses it, rewriting only the Labels block
+    in the frontmatter. Run `index update` afterwards to load the
+    corrected labels into the search index.
+    """
+    if not exports_dir.is_dir():
+        raise typer.BadParameter(f"No exports directory: {exports_dir}")
+    if limit is not None and limit < 1:
+        raise typer.BadParameter("--limit needs at least 1")
+    result = repair_report_labels(exports_dir, dry_run=dry_run, limit=limit)
+    for sample in result["samples"]:
+        typer.echo(f"{sample['report']}:")
+        typer.echo(f"  old: {sample['old']}")
+        typer.echo(f"  new: {sample['new']}")
+    verb = "would change" if dry_run else "changed"
+    typer.echo(
+        f"\n{result['checked']} report(s) checked, {result['changed']} {verb}, "
+        f"{result['unchanged']} unchanged, {result['skipped']} skipped, "
+        f"{result['failed']} failed."
+    )
+    if dry_run:
+        typer.echo("Dry run — nothing was written.")
+    elif result["changed"]:
+        typer.echo(
+            "Run `index update` to load the corrected labels into the search index."
+        )
 
 
 if __name__ == "__main__":

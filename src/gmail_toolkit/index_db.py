@@ -59,6 +59,7 @@ listed as a report.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import sqlite3
@@ -72,7 +73,7 @@ from typing import Any
 import yaml
 
 from .dates import wallclock_to_epoch
-from .paths import iter_report_paths
+from .paths import iter_report_paths, write_text_atomic
 
 SCHEMA_VERSION = "7"
 
@@ -485,6 +486,136 @@ def count_labels_from_reports(root: Path) -> tuple[dict[str, int], int]:
             if isinstance(label, str) and label:
                 counts[label] = counts.get(label, 0) + 1
     return counts, skipped
+
+
+def _replace_labels_block(frontmatter: str, labels: list[str]) -> str | None:
+    """Replace the ``Labels:`` block in *frontmatter* (no --- markers).
+
+    Returns the new frontmatter text, or None when there is no
+    ``Labels:`` key or its shape is not one the generator writes
+    (inline ``[]`` / ``[a, b]`` / scalar, or a block list of ``- ``
+    items at column 0). The replacement block is produced by
+    ``yaml.safe_dump`` of a single-key dict, so labels that need
+    quoting are quoted correctly.
+    """
+    lines = frontmatter.split("\n")
+    start = next(
+        (i for i, line in enumerate(lines) if line.startswith("Labels:")), None
+    )
+    if start is None:
+        return None
+    rest = lines[start][len("Labels:") :]
+    if rest.strip():
+        # Inline value: the block is just this line.
+        end = start + 1
+    else:
+        # Block list: the following "- " lines at column 0.
+        end = start + 1
+        while end < len(lines) and lines[end].startswith("- "):
+            end += 1
+    block = yaml.safe_dump({"Labels": labels}, sort_keys=False).rstrip("\n")
+    return "\n".join([*lines[:start], *block.split("\n"), *lines[end:]])
+
+
+def _restore_report(path: Path, original: str) -> None:
+    """Best-effort restore after a failed repair write/verification."""
+    with contextlib.suppress(OSError):
+        write_text_atomic(path, original)
+
+
+def repair_report_labels(
+    root: Path, *, dry_run: bool = False, limit: int | None = None
+) -> dict[str, Any]:
+    """Repair CSV-mangled Labels in the reports under *root*.
+
+    Each report's Labels list is the fragments of one X-Gmail-Labels
+    header, split on "," by the pre-2.26.0 parser; joining them with
+    ", " recovers the header, and re-parsing it gives the correct
+    labels. A report is rewritten only when the re-parse differs, and
+    only its Labels block changes — the rest of the file stays
+    byte-identical, the write is atomic, and the rewritten file is
+    re-parsed to verify before it counts as changed. A failed
+    verification restores the original text. Returns counts plus up to
+    five sample changes (report path, old labels, new labels).
+    """
+    from .mbox_parser import parse_gmail_labels
+
+    counts = {"checked": 0, "changed": 0, "unchanged": 0, "skipped": 0, "failed": 0}
+    samples: list[dict[str, Any]] = []
+    for path in iter_report_paths(root):
+        if limit is not None and counts["checked"] >= limit:
+            break
+        counts["checked"] += 1
+        try:
+            row, _body = _parse_report_file(path, root)
+            labels = json.loads(row.get("labels", "[]"))
+        except (OSError, ValueError):
+            counts["skipped"] += 1
+            continue
+        if not isinstance(labels, list):
+            counts["skipped"] += 1
+            continue
+        repaired = parse_gmail_labels(", ".join(str(item) for item in labels))
+        if len(repaired) >= len(labels):
+            # No quoted field was split apart: either the labels are
+            # already correct, or a re-parse would only split a label
+            # on an inner comma or strip its quotes (joining correct
+            # labels does not round-trip through CSV). A genuine repair
+            # merges fragments, so it always has fewer items. Without
+            # this guard a second run would corrupt what the first
+            # run fixed.
+            counts["unchanged"] += 1
+            continue
+        if dry_run:
+            counts["changed"] += 1
+            if len(samples) < 5:
+                samples.append(
+                    {
+                        "report": path.relative_to(root).as_posix(),
+                        "old": labels,
+                        "new": repaired,
+                    }
+                )
+            continue
+        try:
+            original = path.read_text(encoding="utf-8")
+        except OSError:
+            counts["skipped"] += 1
+            continue
+        if not original.startswith("---\n"):
+            counts["skipped"] += 1
+            continue
+        closing = original.find("\n---\n", 4)
+        if closing == -1:
+            counts["skipped"] += 1
+            continue
+        new_frontmatter = _replace_labels_block(original[4:closing], repaired)
+        if new_frontmatter is None:
+            counts["skipped"] += 1
+            continue
+        new_text = original[:4] + new_frontmatter + original[closing:]
+        try:
+            write_text_atomic(path, new_text)
+            check_row, _check_body = _parse_report_file(path, root)
+            check_labels = json.loads(check_row.get("labels", "[]"))
+        except (OSError, ValueError):
+            _restore_report(path, original)
+            counts["failed"] += 1
+            continue
+        if check_labels != repaired:
+            _restore_report(path, original)
+            counts["failed"] += 1
+            continue
+        counts["changed"] += 1
+        if len(samples) < 5:
+            samples.append(
+                {
+                    "report": path.relative_to(root).as_posix(),
+                    "old": labels,
+                    "new": repaired,
+                }
+            )
+    return {**counts, "samples": samples}
 
 
 def _read_events(root: Path) -> list[dict[str, str]]:

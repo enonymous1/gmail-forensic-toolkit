@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.26.0. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.27.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -139,7 +139,12 @@ carries (from the search index when one exists, otherwise by walking
 the reports) and writes the same `exports/labels/labels.json` the
 viewer and the index read. Its IDs are the label names and unread
 counts are blank; run `index update` afterwards to load it into the
-search index.
+search index. Reports imported before 2.26.0 carry labels split
+naively on commas — `labels repair --dry-run` shows how many would
+change, `labels repair` rewrites only the Labels block in each
+affected report's frontmatter (verified by re-parsing, and a second
+run changes nothing), then `index update` loads the corrected labels
+and `labels from-takeout` rebuilds the inventory from them.
 
 ## 3. Define the structure
 

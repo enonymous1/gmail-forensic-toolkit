@@ -21,6 +21,7 @@ Deliberate differences from the explorer:
 
 from __future__ import annotations
 
+import base64
 import csv
 import io
 import mailbox
@@ -59,6 +60,9 @@ class AttachmentMeta:
     content_type: str
     size_bytes: int
     data: bytes = b""
+    # The MIME Content-ID (bare, without angle brackets) when this part
+    # is referenced by cid: in the HTML body; None for plain attachments.
+    content_id: str | None = None
 
 
 @dataclass
@@ -76,6 +80,11 @@ class ParsedMboxMessage:
     headers: dict[str, Any]
     raw_headers: str
     attachments: list[AttachmentMeta] = field(default_factory=list)
+    # Inline images referenced by cid: in the HTML body, keyed by the
+    # bare Content-ID (lowercased, without angle brackets). These are
+    # not user attachments and are not extracted by the importer; the
+    # viewer resolves them into data: URIs for the HTML preview.
+    inline_images: dict[str, AttachmentMeta] = field(default_factory=dict)
 
 
 def decode_header_value(value: str | None) -> str:
@@ -195,6 +204,116 @@ def html_to_text(html: str) -> str:
     return " ".join(text.split())
 
 
+# Placeholder size when an image carries no width/height of its own.
+_PLACEHOLDER_DEFAULT = (200, 120)
+
+# Inline images larger than this are not inlined into the preview;
+# they become placeholders instead, so one huge image cannot bloat
+# the page with megabytes of base64.
+_PREVIEW_MAX_INLINE_BYTES = 2_000_000
+
+_DIMENSION_RE = re.compile(r"(width|height)\s*:\s*(\d+)\s*(?:px)?", re.IGNORECASE)
+
+
+def _preview_image_size(img: Any) -> tuple[int, int]:
+    """Width/height for a preview placeholder, from the img's own size.
+
+    The ``width``/``height`` attributes win; otherwise the inline
+    style's pixel sizes; otherwise a default box. Percentage sizes
+    are not usable as a fixed box, so they fall back to the default.
+    """
+    width = height = None
+    for attr, name in (("width", "width"), ("height", "height")):
+        raw = str(img.get(attr, "") or "").strip()
+        if raw.isdigit():
+            if name == "width":
+                width = int(raw)
+            else:
+                height = int(raw)
+    style = str(img.get("style", "") or "")
+    for match in _DIMENSION_RE.finditer(style):
+        value = int(match.group(2))
+        if match.group(1).lower() == "width" and width is None:
+            width = value
+        elif match.group(1).lower() == "height" and height is None:
+            height = value
+    default_w, default_h = _PLACEHOLDER_DEFAULT
+    return width or default_w, height or default_h
+
+
+def _placeholder_label(img: Any, src: str) -> str:
+    """Visible text for a placeholder: the alt text, else a name."""
+    alt = str(img.get("alt", "") or "").strip()
+    if alt:
+        return alt
+    # A filename from the src is more informative than a bare "Image".
+    tail = src.rsplit("/", 1)[-1].strip()
+    if tail and tail.lower() not in ("", "cid:"):
+        return tail
+    return "Image"
+
+
+def prepare_preview_html(
+    html: str,
+    inline_images: dict[str, AttachmentMeta],
+    *,
+    max_inline_bytes: int = _PREVIEW_MAX_INLINE_BYTES,
+) -> str:
+    """Make sanitized HTML ready for the sealed preview.
+
+    Embedded images referenced by ``cid:`` are resolved to ``data:``
+    URIs from *inline_images* (keyed by bare Content-ID), so they
+    display under the preview's ``img-src data:`` policy. Anything
+    that still cannot display — an external image (blocked by that
+    policy, so no tracking pixel fires) or a ``cid:`` with no matching
+    part — is replaced by a greyed-out box sized from the image's own
+    width/height, carrying its alt text, so the layout still reads.
+    Images larger than *max_inline_bytes* become placeholders instead
+    of megabytes of base64. ``data:`` images already in the HTML are
+    left alone; they load as-is.
+    """
+    data_uris: dict[str, str] = {}
+    for content_id, meta in inline_images.items():
+        if not meta.data or len(meta.data) > max_inline_bytes:
+            continue
+        if not meta.content_type.lower().startswith("image/"):
+            continue
+        encoded = base64.b64encode(meta.data).decode("ascii")
+        data_uris[content_id.lower()] = f"data:{meta.content_type};base64,{encoded}"
+
+    soup = BeautifulSoup(html, "html.parser")
+    for img in soup.find_all("img"):
+        src = str(img.get("src", "") or "").strip()
+        lowered = src.lower()
+        if lowered.startswith("cid:"):
+            cid = lowered[4:].strip().strip("<>").strip()
+            uri = data_uris.get(cid)
+            if uri is not None:
+                img["src"] = uri
+                continue
+            reason = "Embedded image unavailable"
+        elif lowered.startswith(("http://", "https://")):
+            reason = "External image blocked by the preview policy"
+        elif lowered.startswith("data:"):
+            continue
+        else:
+            reason = "Image unavailable"
+        width, height = _preview_image_size(img)
+        label = _placeholder_label(img, src)
+        placeholder = soup.new_tag("div")
+        placeholder["title"] = reason
+        placeholder["style"] = (
+            "display: inline-flex; align-items: center; justify-content:"
+            f" center; width: {width}px; height: {height}px;"
+            " background: #e3e3e3; border: 1px dashed #999; color: #555;"
+            " font: 12px/1.4 sans-serif; text-align: center;"
+            " box-sizing: border-box; padding: 8px; overflow: hidden;"
+        )
+        placeholder.string = label
+        img.replace_with(placeholder)
+    return str(soup)
+
+
 def _unfold_header_value(raw: str) -> str:
     """Unfold a header value: a line break plus following whitespace
     is a fold (RFC 5322), so it becomes a single space.
@@ -267,6 +386,7 @@ def parse_message(msg: Message) -> ParsedMboxMessage:
     text_parts: list[str] = []
     html_parts: list[str] = []
     attachments: list[AttachmentMeta] = []
+    inline_images: dict[str, AttachmentMeta] = {}
 
     # Walk every leaf part. Containers (multipart/*) have no payload.
     leaves = list(msg.walk()) if msg.is_multipart() else [msg]
@@ -278,20 +398,34 @@ def parse_message(msg: Message) -> ParsedMboxMessage:
         filename = part.get_filename()
         if filename:
             filename = decode_header_value(filename)
+        content_id = (part.get("Content-ID") or "").strip().strip("<>").strip().lower()
+        is_inline_image = bool(content_id) and content_type.startswith("image/")
 
-        if disposition == "attachment" or filename:
+        if is_inline_image or disposition == "attachment" or filename:
             # Bytes are decoded once and retained on the metadata, so
             # the importer can extract them when asked; by default it
             # records only this metadata and never writes the bytes.
+            # An inline image is also recorded under its Content-ID
+            # for the preview, whether or not it carries a filename.
             data = decode_payload(part)
-            attachments.append(
-                AttachmentMeta(
+            if is_inline_image:
+                inline_images[content_id] = AttachmentMeta(
                     filename=filename,
                     content_type=content_type,
                     size_bytes=len(data),
                     data=data,
+                    content_id=content_id,
                 )
-            )
+            if disposition == "attachment" or filename:
+                attachments.append(
+                    AttachmentMeta(
+                        filename=filename,
+                        content_type=content_type,
+                        size_bytes=len(data),
+                        data=data,
+                        content_id=content_id or None,
+                    )
+                )
             continue
 
         if content_type == "text/plain":
@@ -302,9 +436,9 @@ def parse_message(msg: Message) -> ParsedMboxMessage:
             html_parts.append(
                 decode_text(decode_payload(part), part.get_content_charset())
             )
-        # Anything else without a filename (e.g. inline images with a
-        # Content-ID) is intentionally ignored: it is not readable body
-        # text and is not a user attachment.
+        # Anything else without a filename or a Content-ID is
+        # intentionally ignored: it is not readable body text and is
+        # not a user attachment.
 
     body_html = sanitize_html(html_parts[0]) if html_parts else ""
     if text_parts:
@@ -327,6 +461,7 @@ def parse_message(msg: Message) -> ParsedMboxMessage:
         headers=headers,
         raw_headers=raw_headers,
         attachments=attachments,
+        inline_images=inline_images,
     )
 
 

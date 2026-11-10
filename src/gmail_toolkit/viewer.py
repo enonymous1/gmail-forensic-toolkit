@@ -27,7 +27,7 @@ import markdown
 import yaml
 from flask import Flask, Response, abort, render_template, request
 
-from .mbox_parser import parse_message
+from .mbox_parser import parse_message, prepare_preview_html
 from .paths import iter_report_paths
 
 # Reports per page on /reports. The list used to render every report
@@ -935,9 +935,12 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
 
         Parses the saved ``.eml`` on demand and takes the first HTML
         part exactly as the importer computed it (``parse_message`` +
-        ``sanitize_html``), then serves it with a Content-Security-
-        Policy that blocks every external load, so no tracking pixel
-        fires. The report page embeds this in a sandboxed iframe;
+        ``sanitize_html``), then resolves embedded ``cid:`` images to
+        ``data:`` URIs and replaces anything that still cannot display
+        with a greyed-out placeholder box, so the layout reads even
+        though no external image loads. Served with a
+        Content-Security-Policy that blocks every external load, so no
+        tracking pixel fires. The report page opens this in a modal;
         opening it directly is the same sealed page. When there is no
         saved ``.eml``, or the message has no HTML part, a plain page
         says so instead of a 404: the report exists, only the preview
@@ -957,7 +960,7 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
             return _no_preview_page("The saved .eml for this report is missing.")
         try:
             parsed = parse_message(message_from_bytes(eml_path.read_bytes()))
-            html = parsed.body_html
+            html = prepare_preview_html(parsed.body_html, parsed.inline_images)
         except Exception:  # noqa: BLE001 - a malformed .eml is a preview miss
             return _no_preview_page("The saved .eml could not be parsed.")
         if not html:

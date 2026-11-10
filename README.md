@@ -286,12 +286,17 @@ gmail-toolkit calendar events --all
 # narrows the dates, senders, and labels to that brand's. The label
 # filter matches one exact Gmail label per message (?label=).
 # A report page shows the original HTML of the message as it looked
-# (an "Original HTML" section, in a sandboxed iframe) when the import
-# saved the .eml (--save-eml): the viewer parses that one message,
-# takes its first HTML part exactly as the importer computed it, and
-# serves it with a Content-Security-Policy that blocks every external
-# load, so no tracking pixel fires and nothing can run or navigate the
-# viewer. Reports without a saved .eml say so instead of a preview.
+# (an "Original HTML" section, opened in a modal dialog) when the
+# import saved the .eml (--save-eml): the viewer parses that one
+# message, takes its first HTML part exactly as the importer computed
+# it, resolves embedded (cid:) images to data: URIs so they display,
+# and replaces anything that still cannot display — an external image
+# (blocked by the policy) or a cid: with no matching part — with a
+# greyed-out box sized from the image's own width/height, carrying its
+# alt text, so the layout still reads. It serves the result with a
+# Content-Security-Policy that blocks every external load, so no
+# tracking pixel fires and nothing can run or navigate the viewer.
+# Reports without a saved .eml say so instead of a preview.
 # Click a column header to sort: on /reports the sort runs
 # server-side across the whole index (date, brand, sender, subject,
 # type, scope; the arrow shows the direction, the pager keeps it),

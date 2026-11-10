@@ -15,8 +15,17 @@
 <hr>
 <h2>Original HTML</h2>
 {% if has_preview %}
-<p><a href="/preview/{{ rel }}" target="_blank" rel="noopener">Open the preview in a new tab</a></p>
-<iframe sandbox src="/preview/{{ rel }}" title="Original HTML preview" style="width: 100%; height: 600px; border: 1px solid #888;"></iframe>
+<p>
+  <button type="button" onclick="document.getElementById('preview-dialog').showModal()">Open preview</button>
+  <a href="/preview/{{ rel }}" target="_blank" rel="noopener">Open the preview in a new tab</a>
+</p>
+<dialog id="preview-dialog" style="width: 92vw; height: 88vh; padding: 0; border: 1px solid #888;" onclick="if (event.target === this) this.close()">
+  <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; border-bottom: 1px solid #888;">
+    <strong>Original HTML preview</strong>
+    <button type="button" onclick="document.getElementById('preview-dialog').close()">Close</button>
+  </div>
+  <iframe sandbox src="/preview/{{ rel }}" title="Original HTML preview" style="width: 100%; height: calc(100% - 41px); border: 0;"></iframe>
+</dialog>
 {% else %}
 <p>{{ preview_note }}</p>
 {% endif %}

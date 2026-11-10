@@ -711,3 +711,126 @@ def test_xml_document_as_html_part_does_not_warn() -> None:
     assert isinstance(tracking, tuple) and len(tracking) == 2
     assert isinstance(markdown, str)
     assert not [w for w in caught if issubclass(w.category, XMLParsedAsHTMLWarning)]
+
+
+# A 1x1 transparent PNG, base64 — small enough to inline in a fixture.
+_PNG_1X1_B64 = (
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQ"
+    "GAhKmMIQAAAABJRU5ErkJggg=="
+)
+
+_INLINE_EML = (
+    "From: Fictional Sender <sender@example.com>\n"
+    "Subject: Inline image test\n"
+    "Date: Tue, 21 Jul 2026 10:00:00 -0400\n"
+    'Content-Type: multipart/related; boundary="REL"\n'
+    "\n"
+    "--REL\n"
+    'Content-Type: text/html; charset="utf-8"\n'
+    "\n"
+    '<html><body><img src="cid:logo.png@01DB" alt="Logo"'
+    ' width="100" height="50"></body></html>\n'
+    "--REL\n"
+    "Content-Type: image/png\n"
+    "Content-Transfer-Encoding: base64\n"
+    "Content-ID: <logo.png@01DB>\n"
+    "\n"
+    f"{_PNG_1X1_B64}\n"
+    "--REL--\n"
+)
+
+
+def test_parser_collects_inline_images() -> None:
+    from email import message_from_string
+
+    from gmail_toolkit.mbox_parser import parse_message
+
+    parsed = parse_message(message_from_string(_INLINE_EML))
+    assert "logo.png@01db" in parsed.inline_images
+    meta = parsed.inline_images["logo.png@01db"]
+    assert meta.content_type == "image/png"
+    assert meta.data.startswith(b"\x89PNG")
+    assert meta.content_id == "logo.png@01db"
+    # An inline image is not a user attachment and is not extracted.
+    assert parsed.attachments == []
+    assert "logo.png@01DB" in parsed.body_html
+
+
+def test_parser_inline_image_with_filename_is_both() -> None:
+    from email import message_from_string
+
+    from gmail_toolkit.mbox_parser import parse_message
+
+    eml = _INLINE_EML.replace(
+        "Content-ID: <logo.png@01DB>\n",
+        "Content-ID: <logo.png@01DB>\n"
+        'Content-Disposition: attachment; filename="logo.png"\n',
+    )
+    parsed = parse_message(message_from_string(eml))
+    assert "logo.png@01db" in parsed.inline_images
+    assert len(parsed.attachments) == 1
+    assert parsed.attachments[0].filename == "logo.png"
+
+
+def test_prepare_preview_html_resolves_cid_and_placeholders() -> None:
+    import base64
+
+    from gmail_toolkit.mbox_parser import (
+        AttachmentMeta,
+        prepare_preview_html,
+    )
+
+    png = base64.b64decode(_PNG_1X1_B64)
+    inline = {
+        "logo.png@01db": AttachmentMeta(
+            filename=None,
+            content_type="image/png",
+            size_bytes=len(png),
+            data=png,
+            content_id="logo.png@01db",
+        )
+    }
+    html = (
+        '<img src="cid:logo.png@01DB" alt="Logo" width="100" height="50">'
+        '<img src="https://tracker.example/pixel.gif" width="1" height="1">'
+        '<img src="cid:missing@01DB" alt="Gone">'
+        '<img src="data:image/png;base64,AAAA">'
+    )
+    out = prepare_preview_html(html, inline)
+    # The embedded image resolves to a data: URI under the CSP.
+    assert "data:image/png;base64," in out
+    assert "cid:logo.png" not in out
+    assert 'alt="Logo"' in out
+    # The external image and the unresolvable cid: become grey boxes.
+    assert out.count("background: #e3e3e3") == 2
+    assert "External image blocked by the preview policy" in out
+    assert "Embedded image unavailable" in out
+    # Each placeholder keeps its own image's size and alt text: the
+    # 1x1 tracking pixel stays 1x1, the missing image gets the default.
+    assert "width: 1px; height: 1px;" in out
+    assert "width: 200px; height: 120px;" in out
+    assert ">pixel.gif<" in out
+    assert ">Gone<" in out
+    # A data: image already in the HTML is left alone.
+    assert 'src="data:image/png;base64,AAAA"' in out
+
+
+def test_prepare_preview_html_oversized_inline_becomes_placeholder() -> None:
+    from gmail_toolkit.mbox_parser import AttachmentMeta, prepare_preview_html
+
+    big = b"x" * 100
+    inline = {
+        "big@01db": AttachmentMeta(
+            filename=None,
+            content_type="image/png",
+            size_bytes=len(big),
+            data=big,
+            content_id="big@01db",
+        )
+    }
+    out = prepare_preview_html(
+        '<img src="cid:big@01DB" alt="Big">', inline, max_inline_bytes=10
+    )
+    assert "data:image/png" not in out
+    assert "background: #e3e3e3" in out
+    assert ">Big<" in out

@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.39.0 — 2026-11-10
+
+### Added
+
+- The HTML preview now resolves embedded images and shows where the
+  rest would have been. The parser captures inline images (a MIME
+  part with a Content-ID and an image/* type) into
+  `ParsedMboxMessage.inline_images`, keyed by the bare Content-ID;
+  the preview rewrites `cid:` references to `data:` URIs from those
+  parts, so logos and inline photos display under the existing
+  `img-src data:` policy. Anything that still cannot display — an
+  external image (still blocked by the policy, so no tracking pixel
+  fires) or a `cid:` with no matching part — is replaced by a
+  greyed-out box sized from the image's own width/height (or a 200x120
+  default), carrying its alt text, so the layout still reads.
+  Inline images over 2 MB become placeholders instead of megabytes of
+  base64. The report page opens the preview in a modal dialog (a
+  larger, focused view) instead of an inline 600px iframe; the
+  "open in a new tab" link stays.
+
 ## 2.38.0 — 2026-11-09
 
 ### Added

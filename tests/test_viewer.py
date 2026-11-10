@@ -1014,9 +1014,12 @@ def test_preview_returns_sanitized_html(tmp_path: Path) -> None:
     assert "onclick" not in html
     assert 'style="color: blue;"' in html
     assert "Hello" in html
-    # The tracking pixel's URL survives sanitizing (the CSP, not the
-    # sanitizer, is what stops it loading), and links stay clickable.
-    assert "https://tracker.example/pixel.gif" in html
+    # The tracking pixel is replaced by a grey placeholder box (the
+    # CSP, not the sanitizer, is what stops it loading), and links
+    # stay clickable.
+    assert "https://tracker.example/pixel.gif" not in html
+    assert "background: #e3e3e3" in html
+    assert "pixel.gif" in html
     assert 'href="https://example.com"' in html
 
 
@@ -1049,13 +1052,16 @@ def test_preview_missing_eml_and_plain_only(tmp_path: Path) -> None:
     assert client.get("/preview/Example/nope.md").status_code == 404
 
 
-def test_report_page_shows_preview_iframe(tmp_path: Path) -> None:
+def test_report_page_opens_preview_in_modal(tmp_path: Path) -> None:
     root = _preview_exports(tmp_path)
     client = create_app(root).test_client()
     html = client.get(
         "/report/Example/sender_at_example_com/2026-07-21_1000_Preview.md"
     ).get_data(as_text=True)
     assert "<h2>Original HTML</h2>" in html
+    # The preview opens in a modal dialog, not an inline iframe.
+    assert 'id="preview-dialog"' in html
+    assert "Open preview" in html
     assert (
         '<iframe sandbox src="/preview/Example/sender_at_example_com/'
         '2026-07-21_1000_Preview.md"' in html
@@ -1063,6 +1069,7 @@ def test_report_page_shows_preview_iframe(tmp_path: Path) -> None:
     html = client.get(
         "/report/Example/sender_at_example_com/2026-07-21_1001_NoEml.md"
     ).get_data(as_text=True)
+    assert 'id="preview-dialog"' not in html
     assert "<iframe" not in html
     assert "No original HTML was saved" in html
     # The inspector fragment links to the preview instead of embedding it.
@@ -1073,3 +1080,50 @@ def test_report_page_shows_preview_iframe(tmp_path: Path) -> None:
     assert "<iframe" not in html
     assert "Original HTML" in html
     assert "/preview/Example/sender_at_example_com/" in html
+
+
+_INLINE_EML = (
+    "From: Fictional Sender <sender@example.com>\n"
+    "Subject: Inline preview test\n"
+    "Date: Tue, 21 Jul 2026 10:00:00 -0400\n"
+    'Content-Type: multipart/related; boundary="REL"\n'
+    "\n"
+    "--REL\n"
+    'Content-Type: text/html; charset="utf-8"\n'
+    "\n"
+    '<html><body><img src="cid:logo.png@01DB" alt="Logo" width="100" height="50">'
+    '<img src="https://tracker.example/pixel.gif" width="1" height="1">'
+    "</body></html>\n"
+    "--REL\n"
+    "Content-Type: image/png\n"
+    "Content-Transfer-Encoding: base64\n"
+    "Content-ID: <logo.png@01DB>\n"
+    "\n"
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==\n"
+    "--REL--\n"
+)
+
+
+def test_preview_resolves_cid_images(tmp_path: Path) -> None:
+    root = _preview_exports(tmp_path)
+    d = root / "Example" / "sender_at_example_com"
+    report = _REPORT_PREVIEW.replace(
+        "Subject: 'HTML preview test'", "Subject: 'Inline preview test'"
+    ).replace("MessageID: msg-preview", "MessageID: msg-inline")
+    (d / "2026-07-21_1004_Inline.md").write_text(
+        report.replace("RawFile: preview-test.eml", "RawFile: inline-test.eml"),
+        encoding="utf-8",
+    )
+    (d / "inline-test.eml").write_text(_INLINE_EML, encoding="utf-8")
+    client = create_app(root).test_client()
+    response = client.get(
+        "/preview/Example/sender_at_example_com/2026-07-21_1004_Inline.md"
+    )
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    # The embedded image resolves to a data: URI; the external pixel
+    # becomes a grey placeholder box.
+    assert "data:image/png;base64," in html
+    assert "cid:logo.png" not in html
+    assert "background: #e3e3e3" in html
+    assert "pixel.gif" in html

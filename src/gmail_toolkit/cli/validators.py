@@ -29,7 +29,10 @@ def non_negative_int_callback(ctx: Any, param: Any, value: int | None) -> int | 
 
 
 def port_callback(ctx: Any, param: Any, value: int | None) -> int | None:
-    """Require a TCP port number (``None`` passes through)."""
-    if value is not None and not 1 <= value <= 65535:
-        raise typer.BadParameter("must be between 1 and 65535")
+    """Require a TCP port number (``None`` passes through).
+
+    0 is allowed and means "any free port".
+    """
+    if value is not None and not 0 <= value <= 65535:
+        raise typer.BadParameter("must be between 0 and 65535")
     return value

@@ -574,8 +574,68 @@ def test_empty_exports_dir_home(tmp_path: Path) -> None:
 
 def test_serve_cli_help_and_bad_port() -> None:
     assert runner.invoke(app, ["serve", "--help"]).exit_code == 0
-    assert runner.invoke(app, ["serve", "--port", "0"]).exit_code != 0
     assert runner.invoke(app, ["serve", "--port", "70000"]).exit_code != 0
+    assert runner.invoke(app, ["serve", "--port", "65536"]).exit_code != 0
+
+
+def test_pick_port_returns_preferred_when_free() -> None:
+    import socket
+
+    from gmail_toolkit.cli.serve import _pick_port
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        free = probe.getsockname()[1]
+    assert _pick_port(free) == free
+
+
+def test_pick_port_falls_back_when_taken() -> None:
+    import socket
+
+    from gmail_toolkit.cli.serve import _pick_port
+
+    with socket.socket() as held:
+        held.bind(("127.0.0.1", 0))
+        taken = held.getsockname()[1]
+        picked = _pick_port(taken)
+        assert picked != taken
+        assert 1 <= picked <= 65535
+        # The fallback port is actually free.
+        with socket.socket() as check:
+            check.bind(("127.0.0.1", picked))
+
+
+def test_pick_port_zero_picks_free() -> None:
+    import socket
+
+    from gmail_toolkit.cli.serve import _pick_port
+
+    picked = _pick_port(0)
+    assert 1 <= picked <= 65535
+    with socket.socket() as check:
+        check.bind(("127.0.0.1", picked))
+
+
+def test_serve_falls_back_when_port_in_use(tmp_path: Path) -> None:
+    import socket
+    from unittest.mock import MagicMock, patch
+
+    with socket.socket() as held:
+        held.bind(("127.0.0.1", 0))
+        taken = held.getsockname()[1]
+        mock_app = MagicMock()
+        with patch("gmail_toolkit.cli.serve.create_app", return_value=mock_app):
+            result = runner.invoke(
+                app,
+                ["serve", "--exports-dir", str(tmp_path), "--port", str(taken)],
+            )
+        assert result.exit_code == 0
+        assert f"Port {taken} is in use" in result.output
+        _, kwargs = mock_app.run.call_args
+        assert kwargs["host"] == "127.0.0.1"
+        assert kwargs["port"] != taken
+        assert 1 <= kwargs["port"] <= 65535
+        assert f"Viewer: http://127.0.0.1:{kwargs['port']}" in result.output
 
 
 def _indexed_exports(tmp_path: Path, count: int = 150) -> Path:

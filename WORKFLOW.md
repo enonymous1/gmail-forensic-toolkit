@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.35.0. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.36.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -46,7 +46,8 @@ second folder, sharing the installed package and venv. Copy the same
 folder's `credentials/`; the token is per-account and is created when
 you sign in as the second account. The viewer defaults to port 5000,
 so give the second account a different port (`--port 5001`) if you
-want both open at once. Labels, filters, and tags are account-specific,
+want both open at once; if the requested port is already in use,
+serve picks a free port instead of failing to start. Labels, filters, and tags are account-specific,
 so there is no cross-account search or merged view.
 
 On macOS, do not use the system Python (3.9 — too old). Install

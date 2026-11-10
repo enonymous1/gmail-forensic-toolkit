@@ -146,7 +146,9 @@ gmail-toolkit mbox import D:\path\to\account2-takeout.mbox
 
 The viewer defaults to port 5000, so give the second account a different
 port (`gmail-toolkit serve --port 5001`) if you want both open at once.
-Labels, filters, and tags are account-specific, so keeping the archives
+If the requested port is already in use, serve picks a free port
+instead of failing to start (and prints which one); `--port 0` picks
+a free port outright. Labels, filters, and tags are account-specific, so keeping the archives
 apart is deliberate — there is no cross-account search or merged view.
 A built-in `--account` flag would only earn its keep at many accounts.
 
@@ -687,7 +689,9 @@ for now).
 ### Local viewer (read-only)
 
 `gmail-toolkit serve` starts a browser view over `./exports` (or
-`--exports-dir`) at `http://127.0.0.1:5000` (`--port` to change it).
+`--exports-dir`) at `http://127.0.0.1:5000` (`--port` to change it;
+if that port is taken, serve picks a free one instead of failing,
+and `--port 0` picks a free port outright).
 Routes: home counts, `/reports` with search and brand filter, one
 report rendered as HTML plus a raw-Markdown view, `/labels` for the
 label inventory, and `/calendar` for calendars and exported events.

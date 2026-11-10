@@ -1,5 +1,5 @@
 <h2>{{ frontmatter.get('Subject', rel) }}</h2>
-<p><a href="/raw/{{ rel }}" target="_blank" rel="noopener">View raw Markdown</a> · <a href="/report/{{ rel }}">Open full page</a></p>
+<p><a href="/raw/{{ rel }}" target="_blank" rel="noopener">View raw Markdown</a> · <a href="/report/{{ rel }}">Open full page</a>{% if has_preview %} · <a href="/preview/{{ rel }}" target="_blank" rel="noopener">Original HTML</a>{% endif %}</p>
 {% if frontmatter %}
 <table>
   {% for key, value in frontmatter.items() %}

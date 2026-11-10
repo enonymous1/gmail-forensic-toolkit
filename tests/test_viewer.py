@@ -856,3 +856,159 @@ def test_labels_page_shows_id_and_unread_when_real(exports_dir: Path) -> None:
     assert b"<th>ID</th>" in response.data
     assert b'<th class="num">Unread</th>' in response.data
     assert b"Label_1" in response.data
+
+
+_EML_HTML = (
+    "From: Fictional Sender <sender@example.com>\n"
+    "Subject: HTML preview test\n"
+    "Date: Tue, 21 Jul 2026 10:00:00 -0400\n"
+    'Content-Type: multipart/alternative; boundary="BOUNDARY"\n'
+    "\n"
+    "--BOUNDARY\n"
+    'Content-Type: text/plain; charset="utf-8"\n'
+    "\n"
+    "Plain text body.\n"
+    "--BOUNDARY\n"
+    'Content-Type: text/html; charset="utf-8"\n'
+    "\n"
+    "<html><head><style>p { color: red; }</style>"
+    "<script>alert('xss');</script></head>"
+    '<body><h1 style="color: blue;">Hello</h1>'
+    '<p onclick="alert(1)">Click me</p>'
+    '<img src="https://tracker.example/pixel.gif" width="1" height="1">'
+    '<a href="https://example.com">link</a></body></html>\n'
+    "--BOUNDARY--\n"
+)
+
+_EML_PLAIN = (
+    "From: Fictional Sender <sender@example.com>\n"
+    "Subject: Plain only\n"
+    "Date: Tue, 21 Jul 2026 10:00:00 -0400\n"
+    'Content-Type: text/plain; charset="utf-8"\n'
+    "\n"
+    "Plain text body.\n"
+)
+
+_REPORT_PREVIEW = """---
+Brand: Example
+Sender: Fictional Sender <sender@example.com>
+ToolkitVersion: 2.3.0
+Date: '2026-07-21 10:00:00'
+Timezone: '-0400'
+Subject: 'HTML preview test'
+MessageID: msg-preview
+Type: Newsletter
+Scope: Bulk
+RawFile: preview-test.eml
+---
+
+# HTML preview test
+"""
+
+
+def _preview_exports(tmp_path: Path) -> Path:
+    """Reports for the HTML preview: one with a saved .eml, one
+    without, one whose .eml is missing, one plain-text only."""
+    root = tmp_path / "exports"
+    d = root / "Example" / "sender_at_example_com"
+    d.mkdir(parents=True)
+    (d / "2026-07-21_1000_Preview.md").write_text(_REPORT_PREVIEW, encoding="utf-8")
+    (d / "preview-test.eml").write_text(_EML_HTML, encoding="utf-8")
+    (d / "2026-07-21_1001_NoEml.md").write_text(_REPORT_1, encoding="utf-8")
+    missing = (
+        _REPORT_PREVIEW.replace(
+            "Subject: 'HTML preview test'", "Subject: 'Missing eml'"
+        )
+        .replace("MessageID: msg-preview", "MessageID: msg-missing")
+        .replace("RawFile: preview-test.eml", "RawFile: gone.eml")
+    )
+    (d / "2026-07-21_1002_Missing.md").write_text(missing, encoding="utf-8")
+    plain = _REPORT_PREVIEW.replace(
+        "Subject: 'HTML preview test'", "Subject: 'Plain only'"
+    ).replace("MessageID: msg-preview", "MessageID: msg-plain")
+    (d / "2026-07-21_1003_Plain.md").write_text(
+        plain.replace("RawFile: preview-test.eml", "RawFile: plain-only.eml"),
+        encoding="utf-8",
+    )
+    (d / "plain-only.eml").write_text(_EML_PLAIN, encoding="utf-8")
+    return root
+
+
+def test_preview_returns_sanitized_html(tmp_path: Path) -> None:
+    root = _preview_exports(tmp_path)
+    client = create_app(root).test_client()
+    response = client.get(
+        "/preview/Example/sender_at_example_com/2026-07-21_1000_Preview.md"
+    )
+    assert response.status_code == 200
+    assert response.headers["Content-Security-Policy"] == (
+        "default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+    )
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    html = response.get_data(as_text=True)
+    # Active content is stripped; layout and inline style survive.
+    assert "<script" not in html
+    assert "alert(" not in html
+    assert "<style" not in html
+    assert "onclick" not in html
+    assert 'style="color: blue;"' in html
+    assert "Hello" in html
+    # The tracking pixel's URL survives sanitizing (the CSP, not the
+    # sanitizer, is what stops it loading), and links stay clickable.
+    assert "https://tracker.example/pixel.gif" in html
+    assert 'href="https://example.com"' in html
+
+
+def test_preview_no_eml(tmp_path: Path) -> None:
+    root = _preview_exports(tmp_path)
+    client = create_app(root).test_client()
+    response = client.get(
+        "/preview/Example/sender_at_example_com/2026-07-21_1001_NoEml.md"
+    )
+    assert response.status_code == 200
+    assert b"No original HTML was saved" in response.data
+    assert b"--save-eml" in response.data
+    assert response.headers["Content-Security-Policy"].startswith("default-src 'none'")
+
+
+def test_preview_missing_eml_and_plain_only(tmp_path: Path) -> None:
+    root = _preview_exports(tmp_path)
+    client = create_app(root).test_client()
+    response = client.get(
+        "/preview/Example/sender_at_example_com/2026-07-21_1002_Missing.md"
+    )
+    assert response.status_code == 200
+    assert b"saved .eml for this report is missing" in response.data
+    response = client.get(
+        "/preview/Example/sender_at_example_com/2026-07-21_1003_Plain.md"
+    )
+    assert response.status_code == 200
+    assert b"no HTML part" in response.data
+    # A report that is not there at all is still a 404.
+    assert client.get("/preview/Example/nope.md").status_code == 404
+
+
+def test_report_page_shows_preview_iframe(tmp_path: Path) -> None:
+    root = _preview_exports(tmp_path)
+    client = create_app(root).test_client()
+    html = client.get(
+        "/report/Example/sender_at_example_com/2026-07-21_1000_Preview.md"
+    ).get_data(as_text=True)
+    assert "<h2>Original HTML</h2>" in html
+    assert (
+        '<iframe sandbox src="/preview/Example/sender_at_example_com/'
+        '2026-07-21_1000_Preview.md"' in html
+    )
+    html = client.get(
+        "/report/Example/sender_at_example_com/2026-07-21_1001_NoEml.md"
+    ).get_data(as_text=True)
+    assert "<iframe" not in html
+    assert "No original HTML was saved" in html
+    # The inspector fragment links to the preview instead of embedding it.
+    html = client.get(
+        "/report/Example/sender_at_example_com/2026-07-21_1000_Preview.md",
+        query_string={"fragment": "1"},
+    ).get_data(as_text=True)
+    assert "<iframe" not in html
+    assert "Original HTML" in html
+    assert "/preview/Example/sender_at_example_com/" in html

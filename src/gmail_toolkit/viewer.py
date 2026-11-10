@@ -19,6 +19,7 @@ import csv
 import json
 import sqlite3
 from collections import Counter
+from email import message_from_bytes
 from pathlib import Path
 from typing import Any
 
@@ -26,11 +27,18 @@ import markdown
 import yaml
 from flask import Flask, Response, abort, render_template, request
 
+from .mbox_parser import parse_message
 from .paths import iter_report_paths
 
 # Reports per page on /reports. The list used to render every report
 # in one table, which is a ~100 MB page at 300k reports.
 PAGE_SIZE = 100
+
+# Content-Security-Policy for the HTML preview: nothing loads from the
+# network at all (no tracking pixel, no webfont, no external image),
+# inline styles are allowed so the mail's own formatting renders, and
+# embedded data: images are allowed because they are self-contained.
+_PREVIEW_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:"
 
 # Columns the index-backed listing needs from the messages table.
 _INDEX_COLUMNS = {"report_path", "brand", "sender", "subject", "date", "type", "scope"}
@@ -49,6 +57,33 @@ _EVENT_COLUMNS = (
     "Organizer Email",
     "Attendees",
 )
+
+
+def _preview_eml_path(root: Path, rel: str, frontmatter: dict[str, Any]) -> Path | None:
+    """The saved ``.eml`` for a report, or None when there is not one.
+
+    ``RawFile`` is the ``.eml`` filename beside the report (set by
+    ``--save-eml`` at import). The resolved path must stay inside the
+    exports directory, like every other path the viewer serves.
+    """
+    raw_file = frontmatter.get("RawFile")
+    if not raw_file:
+        return None
+    return _resolve_within(root, str(Path(rel).parent / str(raw_file)))
+
+
+def _no_preview_page(note: str) -> Response:
+    """A plain page saying why there is no HTML preview (the report
+    exists; only the preview is unavailable, so this is a 200)."""
+    page = (
+        "<!doctype html><html><head><meta charset='utf-8'>"
+        "<title>No preview</title></head><body><p>"
+        f"{note}</p></body></html>"
+    )
+    response = Response(page, mimetype="text/html; charset=utf-8")
+    response.headers["Content-Security-Policy"] = _PREVIEW_CSP
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 def _resolve_within(root: Path, rel: str) -> Path | None:
@@ -864,6 +899,19 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
             abort(404)
         frontmatter, body = _parse_frontmatter(path.read_text(encoding="utf-8"))
         html = markdown.markdown(body, extensions=["fenced_code", "tables"])
+        eml_path = _preview_eml_path(root, rel, frontmatter)
+        if eml_path is not None and eml_path.is_file():
+            has_preview = True
+            preview_note = ""
+        elif frontmatter.get("RawFile"):
+            has_preview = False
+            preview_note = "The saved .eml for this report is missing."
+        else:
+            has_preview = False
+            preview_note = (
+                "No original HTML was saved for this report."
+                " Re-import with --save-eml to enable the HTML preview."
+            )
         # ?fragment=1 returns just the report (no nav, no note) for the
         # inspector pane on /reports; the full page is the default.
         template = (
@@ -877,7 +925,47 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
             rel=rel,
             frontmatter=frontmatter,
             body_html=html,
+            has_preview=has_preview,
+            preview_note=preview_note,
         )
+
+    @app.get("/preview/<path:rel>")
+    def preview(rel: str) -> Response:
+        """The original HTML of one report, sanitized and sealed.
+
+        Parses the saved ``.eml`` on demand and takes the first HTML
+        part exactly as the importer computed it (``parse_message`` +
+        ``sanitize_html``), then serves it with a Content-Security-
+        Policy that blocks every external load, so no tracking pixel
+        fires. The report page embeds this in a sandboxed iframe;
+        opening it directly is the same sealed page. When there is no
+        saved ``.eml``, or the message has no HTML part, a plain page
+        says so instead of a 404: the report exists, only the preview
+        is unavailable.
+        """
+        path = _resolve_within(root, rel)
+        if path is None or not path.is_file() or path.suffix != ".md":
+            abort(404)
+        frontmatter, _body = _parse_frontmatter(path.read_text(encoding="utf-8"))
+        eml_path = _preview_eml_path(root, rel, frontmatter)
+        if eml_path is None:
+            return _no_preview_page(
+                "No original HTML was saved for this report."
+                " Re-import with --save-eml to enable the HTML preview."
+            )
+        if not eml_path.is_file():
+            return _no_preview_page("The saved .eml for this report is missing.")
+        try:
+            parsed = parse_message(message_from_bytes(eml_path.read_bytes()))
+            html = parsed.body_html
+        except Exception:  # noqa: BLE001 - a malformed .eml is a preview miss
+            return _no_preview_page("The saved .eml could not be parsed.")
+        if not html:
+            return _no_preview_page("This message has no HTML part (plain text only).")
+        response = Response(html, mimetype="text/html; charset=utf-8")
+        response.headers["Content-Security-Policy"] = _PREVIEW_CSP
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
 
     @app.get("/raw/<path:rel>")
     def raw(rel: str) -> Response:

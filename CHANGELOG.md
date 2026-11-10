@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.44.0 — 2026-11-10
+
+- **`labels cleanup --renames-only` — the rename leg on its own.**
+  Runs just the renames (one PATCH per per-sender label, the
+  messages keep the label under its new name), with no creates and
+  no deletes — the least-damaging leg first. The dry run prints
+  only the rename leg (831 renames, 41,103 messages preserved on
+  the real CSVs); the live apply renames only and reports how many
+  were renamed vs skipped. The full cleanup (renames + creates +
+  deletes) is unchanged.
+
 ## 2.43.1 — 2026-11-10
 
 - **`labels cleanup` is labels-only.** The `--move-messages`

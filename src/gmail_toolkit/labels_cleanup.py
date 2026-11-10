@@ -136,13 +136,24 @@ def build_cleanup_plan(review_dir: Path) -> CleanupPlan:
     return plan
 
 
-def plan_summary(plan: CleanupPlan) -> list[str]:
-    """The dry-run plan as printable lines (no API calls)."""
-    return [
+def plan_summary(plan: CleanupPlan, *, renames_only: bool = False) -> list[str]:
+    """The dry-run plan as printable lines (no API calls).
+
+    With ``renames_only`` set, only the rename leg is shown — the
+    deletes and creates are omitted, along with the message count
+    under the deleted labels.
+    """
+    rename_lines = [
         "Label cleanup plan (from brand-label-review/):",
         f"  {len(plan.renames)} rename(s) — one per-sender label becomes "
         f"its brand name (1 PATCH each), preserving "
         f"{plan.messages_preserved:,} message(s)",
+    ]
+    if renames_only:
+        return rename_lines + [
+            f"  label operations: {len(plan.renames)} API call(s)",
+        ]
+    return rename_lines + [
         f"  {len(plan.deletes)} delete(s) — the remaining per-sender "
         f"and sub-labels (1 DELETE each)",
         f"  {len(plan.creates)} create(s) — brand labels for brands "
@@ -169,6 +180,8 @@ class CleanupResult:
 def apply_cleanup_plan(
     service: GmailService,
     plan: CleanupPlan,
+    *,
+    renames_only: bool = False,
 ) -> CleanupResult:
     """Execute *plan* against the live account; return a summary.
 
@@ -177,6 +190,9 @@ def apply_cleanup_plan(
     account is skipped with a note, not a failure — the review CSVs
     may be stale. A brand label that already exists is reused, not
     created twice.
+
+    With ``renames_only`` set, only the renames run — no creates,
+    no deletes — so the least-damaging leg can go first on its own.
     """
     result = CleanupResult()
     # One list call resolves every name to an ID.
@@ -192,6 +208,8 @@ def apply_cleanup_plan(
             continue
         patch_label(service, label_id, rename.brand)
         result.renamed += 1
+    if renames_only:
+        return result
     for create in plan.creates:
         if create.brand in live:
             result.created += 1

@@ -28,9 +28,11 @@ entry holds what is known and what to do about it.
   `diagnostics/diag4_gmail_filters_pagination.py` (2.42.1): HTTP 200
   in 33.17s, 360 filters on the single page, no nextPageToken —
   verdict "the API does NOT paginate for this account". The count
-  itself varies between runs (346, then 360), while the web UI
-  export holds 999, so the API returns a different partial subset
-  each time rather than a fixed first page.
+  grows between runs (346, then 360, then 375), and each run is a
+  superset of the previous one — the 375-filter run contains all
+  342 distinct criteria from the 346-filter run, plus 28 more — so
+  the endpoint returns a growing partial set, not a different random
+  subset each time.
 - **Impact:** the viewer Filters page shows only the 346 the API
   returns, not the full 999. The web UI export is the complete,
   authoritative filter list.
@@ -40,6 +42,21 @@ entry holds what is known and what to do about it.
   it after each web UI export to keep the viewer current; a later
   `filters list` overwrites it with the API's (partial) list.
   There is no alternative API that lists the missing filters.
+- **Reported to Google:** an existing report of the same issue,
+  [155571081](https://issuetracker.google.com/issues/155571081)
+  ("Filter list API incomplete results", May 2020, >600 filters
+  returning only 500–600), was closed as "Won't Fix (Not
+  Reproducible)" after Google could not reproduce it on their test
+  account. **2026-11-10:** Justin added a new reproduction as
+  comment #10 on that issue (999 in the web UI, 346 → 360 → 375
+  via the API, superset pattern, no `nextPageToken`, 1,390 →
+  999 history, time-limit hypothesis). A comment on a closed
+  issue does not automatically reopen it, so a **new issue** was
+  filed the same day: [584383498](https://issuetracker.google.com/issues/584383498)
+  ("Gmail API users.settings.filters.list returns only a partial
+  subset of filters (no pagination)"), referencing 155571081 as
+  the prior report. Draft kept in
+  `diagnostics/gmail-filters-issue-report.md`.
 
 ## Live operations not yet exercised
 

@@ -79,6 +79,31 @@ def test_cleanup_dry_run(tmp_path: Path) -> None:
     assert "Dry run — no API calls were made." in result.output
 
 
+def test_cleanup_dry_run_renames_only(tmp_path: Path) -> None:
+    review = _review_dir(tmp_path)
+    result = runner.invoke(
+        app,
+        [
+            "labels",
+            "cleanup",
+            "--review-dir",
+            str(review),
+            "--dry-run",
+            "--renames-only",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "1 rename(s)" in result.output
+    assert "10 message(s)" in result.output
+    assert "1 API call(s)" in result.output
+    # The deletes, creates, and the message count under the deleted
+    # labels are not part of the rename-only plan.
+    assert "delete(s)" not in result.output
+    assert "create(s)" not in result.output
+    assert "608" not in result.output
+    assert "Dry run — no API calls were made." in result.output
+
+
 def _fake_service() -> FakeService:
     return FakeService(
         labels=[
@@ -105,6 +130,25 @@ def test_cleanup_apply_labels_only(
     assert [body["name"] for body in service.labels_api.created] == ["B"]
     assert service.labels_api.deleted == ["L2", "L3", "L4"]
     assert "1 renamed, 3 deleted, 1 created." in result.output
+
+
+def test_cleanup_apply_renames_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    review = _review_dir(tmp_path)
+    service = _fake_service()
+    monkeypatch.setattr("gmail_toolkit.cli.labels.get_gmail_service", lambda: service)
+    result = runner.invoke(
+        app, ["labels", "cleanup", "--review-dir", str(review), "--renames-only"]
+    )
+    assert result.exit_code == 0, result.output
+    # Only the rename runs: Brand A renamed, nothing created or deleted.
+    assert service.labels_api.patched == [
+        {"id": "L1", "name": "A"},
+    ]
+    assert service.labels_api.created == []
+    assert service.labels_api.deleted == []
+    assert "1 renamed, 0 deleted, 0 created." in result.output
 
 
 def test_cleanup_apply_skips_missing_label(

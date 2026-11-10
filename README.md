@@ -59,7 +59,10 @@ What it does, in one line each:
   impact) without any API call; `labels cleanup` applies it. It
   deals only with labels: the messages under a deleted label keep
   the mail but lose the brand filing, and re-filing them is the
-  messages module's job. Re-point the filters to the brand labels first, or new
+  messages module's job. `labels cleanup --renames-only` runs just
+  the rename leg (one PATCH per label, the messages keep the label
+  under its new name) — the least-damaging leg first, with no
+  creates and no deletes. Re-point the filters to the brand labels first, or new
   mail re-creates the per-sender label.
 - **Filters** — export the Gmail filter list. `filters list` writes the
   live response to `exports/filters/filters.json`; each entry carries a

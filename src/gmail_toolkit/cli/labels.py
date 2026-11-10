@@ -311,6 +311,16 @@ def cleanup(
         "--dry-run",
         help="Print the plan without making any API call.",
     ),
+    renames_only: bool = typer.Option(
+        False,
+        "--renames-only",
+        help=(
+            "Only rename the per-sender labels to their brand names "
+            "(1 PATCH each). No creates, no deletes — the least-damaging "
+            "leg first; the messages keep the label, just under its new "
+            "name."
+        ),
+    ),
 ) -> None:
     """Clean up labels to one per brand, from the review CSVs.
 
@@ -332,13 +342,13 @@ def cleanup(
         plan = build_cleanup_plan(review_dir)
     except FileNotFoundError as exc:
         raise typer.BadParameter(str(exc)) from exc
-    for line in plan_summary(plan):
+    for line in plan_summary(plan, renames_only=renames_only):
         typer.echo(line)
     if dry_run:
         typer.echo("\nDry run — no API calls were made.")
         return
     typer.echo("\nApplying the plan...")
-    result = apply_cleanup_plan(get_gmail_service(), plan)
+    result = apply_cleanup_plan(get_gmail_service(), plan, renames_only=renames_only)
     typer.echo(
         f"\n{result.renamed} renamed, {result.deleted} deleted, "
         f"{result.created} created."

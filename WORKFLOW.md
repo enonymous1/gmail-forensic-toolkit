@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.43.1. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.44.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -195,7 +195,10 @@ brand-label-review CSVs (renames, deletes, creates, and the message
 impact) without any API call; `labels cleanup` applies it. It deals
 only with labels: the messages under a deleted label keep the mail
 but lose the brand filing, and re-filing them is the messages
-module's job. Re-point the filters to the brand labels before
+module's job. `labels cleanup --renames-only` runs just the rename
+leg (one PATCH per label, the messages keep the label under its new
+name) — the least-damaging leg first, with no creates and no
+deletes. Re-point the filters to the brand labels before
 running it, or new mail re-creates the per-sender label. A failed repair prints the report path
 and the reason (the original is restored, so the report is left
 mangled, never corrupted). `--workers N` repairs in N worker

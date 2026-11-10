@@ -1,5 +1,39 @@
 # Changelog
 
+## 2.38.0 — 2026-11-09
+
+### Added
+
+- `archive recent`: archive the newest message(s) overall, or the
+  newest matching a Gmail search with `--query` (e.g. `--query
+  "in:inbox"`). Default `--limit 1` is the single newest message.
+  It reuses the live archive pipeline (`--save-eml` saves the raw
+  `.eml` beside each report, so the HTML preview works), and each
+  message lands in its own `exports/<Brand>/<Sender>/` directory.
+
+### Fixed
+
+- Live archive dedup. The live path wrote the Gmail API message id
+  as frontmatter `MessageID`, while the Takeout importer writes the
+  RFC `Message-ID` header there, so the two could never match and a
+  live fetch of an already-imported message wrote a second report
+  with a suffixed filename. The live path now writes the RFC
+  `Message-ID` header as `MessageID` (the API id is preserved
+  separately as frontmatter `GmailID`), and messages without a
+  `Message-ID` header get the same deterministic `mbox-<sha256-12>`
+  fallback id the mbox importer uses, via one shared helper. Both
+  `archive contact` and `archive recent` (and `batch process`, which
+  calls the former) now skip a message whose Message-ID is already
+  in its destination sender directory or already seen in this run,
+  reusing the mbox importer's dedup tracker, and report it as
+  "already archived, skipped" instead of writing a second copy.
+  Known limit, documented in the fallback test: the two parsers'
+  plain bodies can differ by a trailing newline, so a header-less
+  message dedupes within a path but may not across paths; virtually
+  every real message carries a Message-ID header, and that path
+  dedupes across both (verified by a test that imports a Takeout
+  message and then live-archives the same Message-ID).
+
 ## 2.37.0 — 2026-11-09
 
 ### Added

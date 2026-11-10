@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import json
 import logging
 import warnings
@@ -40,9 +41,19 @@ class EmailData(TypedDict):
     ``date`` is ``None`` when the message carries no parseable Date header.
     It is deliberately *not* replaced with the current time: inventing a
     timestamp would misdate evidence in a forensic report.
+
+    ``id`` is the message's canonical identifier: the RFC ``Message-ID``
+    header when present, otherwise the deterministic fallback from
+    :func:`fallback_message_id`. It is the same value the Takeout
+    importer writes, so a message archived live and a message imported
+    from a Takeout dedupe against each other. ``gmail_id`` is the Gmail
+    API message id (``users.messages.get``); it is preserved in the
+    report frontmatter as ``GmailID`` but is not the dedup key, because
+    Takeout reports do not carry it.
     """
 
     id: str | None
+    gmail_id: str | None
     subject: str
     sender: str
     date: datetime | None
@@ -50,6 +61,23 @@ class EmailData(TypedDict):
     body_plain: str
     headers: dict[str, Any]
     raw_json: Mapping[str, Any]
+
+
+def fallback_message_id(
+    sender: str, subject: str, date_header: str, body_plain: str
+) -> str:
+    """Deterministic id for a message without a ``Message-ID`` header.
+
+    The same inputs and the same hash as the mbox importer's fallback
+    (``mbox-<sha256-12>`` of sender, subject, date header, and the
+    first 1,000 plain characters), so a header-less message gets the
+    same id from the live path and from a Takeout import and dedupes
+    across them. Two different messages can share one (the hash covers
+    only a slice of the body); that is the same collision the mbox
+    importer already accepts.
+    """
+    material = "\n".join([sender, subject, date_header, body_plain[:1000]])
+    return f"mbox-{hashlib.sha256(material.encode('utf-8')).hexdigest()[:12]}"
 
 
 def _decode_body(data: str) -> str:
@@ -122,8 +150,17 @@ def parse_gmail_payload(message_json: Mapping[str, Any]) -> EmailData:
         if isinstance(subparts, list):
             queue.extend(subpart for subpart in subparts if isinstance(subpart, dict))
 
+    # ``id`` is the RFC Message-ID header, not the Gmail API id: the
+    # Takeout importer writes the same value, so live and Takeout
+    # reports dedupe against each other. The API id is kept separately
+    # as ``gmail_id`` (frontmatter ``GmailID``).
+    message_id = str(headers.get("message-id", "") or "").strip()
+    if not message_id:
+        message_id = fallback_message_id(sender, subject, date_str, body_plain)
+
     return {
-        "id": message_json.get("id"),
+        "id": message_id,
+        "gmail_id": message_json.get("id"),
         "subject": subject,
         "sender": sender,
         "date": date_dt,
@@ -266,6 +303,10 @@ def generate_forensic_markdown(
         "ReplyTo": _header("reply-to"),
         "AuthenticationResults": _header("authentication-results"),
     }
+    # The Gmail API id, live reports only; Takeout reports have none.
+    # It is informational — the dedup key is MessageID above.
+    if email_data.get("gmail_id") is not None:
+        frontmatter["GmailID"] = email_data["gmail_id"]
     if extra_frontmatter:
         for key, value in extra_frontmatter.items():
             frontmatter.setdefault(key, value)

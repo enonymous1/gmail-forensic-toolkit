@@ -244,6 +244,7 @@ def test_batch_save_eml_passthrough(tmp_path):
 def _report_data() -> EmailData:
     return {
         "id": "msg-eml",
+        "gmail_id": None,
         "subject": "With raw file",
         "sender": "Fictional Sender <sender@example.com>",
         "date": datetime(2026, 7, 21, 10, 0, tzinfo=timezone.utc),
@@ -439,3 +440,131 @@ def test_save_eml_flags_in_help_with_color(monkeypatch):
     assert "\x1b[" in raw  # colour really was on for this render
     assert "--save-eml" not in raw
     assert "--save-eml" in _strip_ansi(raw)
+
+
+def test_archive_contact_rerun_skips_duplicates(tmp_path, capsys):
+    """A live re-archive of the same message writes nothing twice."""
+    service = _fake_archive_service()
+    exports = tmp_path / "exports"
+    first = archive_sender.archive_contact(
+        service, "sender@example.com", exports_dir=exports
+    )
+    assert first == 1
+    assert len(list(exports.rglob("*.md"))) == 1
+    second = archive_sender.archive_contact(
+        service, "sender@example.com", exports_dir=exports
+    )
+    assert second == 0
+    assert len(list(exports.rglob("*.md"))) == 1
+    assert "already archived" in capsys.readouterr().out
+
+
+def test_live_archive_skips_takeout_imported_message(tmp_path, capsys):
+    """Cross-source dedup: a Takeout import then a live fetch is a no-op."""
+    mbox = tmp_path / "shared.mbox"
+    mbox.write_text(
+        "From sender@example.com Mon Jul 21 10:00:00 2026\n"
+        "Message-ID: <shared@example.com>\n"
+        "From: Fictional Sender <sender@example.com>\n"
+        "Date: Mon, 21 Jul 2026 10:00:00 -0400\n"
+        "Subject: Shared message\n"
+        "To: recipient@example.com\n"
+        'Content-Type: text/plain; charset="utf-8"\n'
+        "\n"
+        "Shared body.\n",
+        encoding="utf-8",
+    )
+    exports = tmp_path / "exports"
+    counts = mbox_module.import_mbox(mbox, exports)
+    assert counts["imported"] == 1
+    service = FakeService(
+        pages={None: {"messages": [{"id": "msg-shared"}]}},
+        messages={
+            "msg-shared": make_payload(
+                message_id="msg-shared",
+                rfc_message_id="<shared@example.com>",
+                subject="Shared message",
+                plain="Shared body.",
+            )
+        },
+    )
+    archived = archive_sender.archive_contact(
+        service, "sender@example.com", exports_dir=exports
+    )
+    assert archived == 0
+    assert len(list(exports.rglob("*.md"))) == 1
+    assert "already archived" in capsys.readouterr().out
+
+
+def _two_message_service() -> FakeService:
+    return FakeService(
+        pages={
+            None: {"messages": [{"id": "msg-a"}, {"id": "msg-b"}]},
+        },
+        messages={
+            "msg-a": make_payload(
+                message_id="msg-a",
+                rfc_message_id="<a@example.com>",
+                subject="First",
+            ),
+            "msg-b": make_payload(
+                message_id="msg-b",
+                rfc_message_id="<b@example.com>",
+                subject="Second",
+            ),
+        },
+    )
+
+
+def test_archive_recent_archives_newest_and_skips_rerun(monkeypatch, tmp_path, capsys):
+    service = _two_message_service()
+    monkeypatch.setattr(archive_sender, "get_gmail_service", lambda: service)
+    exports = tmp_path / "exports"
+    result = runner.invoke(app, ["archive", "recent", "--exports-dir", str(exports)])
+    assert result.exit_code == 0, result.output
+    assert "1 archived." in result.output
+    assert len(list(exports.rglob("*.md"))) == 1
+    result = runner.invoke(app, ["archive", "recent", "--exports-dir", str(exports)])
+    assert result.exit_code == 0, result.output
+    assert "0 archived." in result.output
+    assert "already archived" in result.output
+    assert len(list(exports.rglob("*.md"))) == 1
+
+
+def test_archive_recent_limit(monkeypatch, tmp_path):
+    service = _two_message_service()
+    monkeypatch.setattr(archive_sender, "get_gmail_service", lambda: service)
+    exports = tmp_path / "exports"
+    result = runner.invoke(
+        app,
+        ["archive", "recent", "--limit", "2", "--exports-dir", str(exports)],
+    )
+    assert result.exit_code == 0, result.output
+    assert "2 archived." in result.output
+    assert len(list(exports.rglob("*.md"))) == 2
+
+
+def test_archive_recent_passes_query_to_api(monkeypatch, tmp_path):
+    service = _fake_archive_service()
+    monkeypatch.setattr(archive_sender, "get_gmail_service", lambda: service)
+    exports = tmp_path / "exports"
+    result = runner.invoke(
+        app,
+        [
+            "archive",
+            "recent",
+            "--query",
+            "in:inbox",
+            "--exports-dir",
+            str(exports),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert service.messages_api.list_calls[0]["q"] == "in:inbox"
+
+
+def test_archive_recent_help_lists_options():
+    output = _strip_ansi(runner.invoke(app, ["archive", "recent", "--help"]).output)
+    assert "--limit" in output
+    assert "--query" in output
+    assert "--save-eml" in output

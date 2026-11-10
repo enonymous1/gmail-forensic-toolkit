@@ -15,6 +15,7 @@ def encode_body(text: str) -> str:
 def make_payload(
     *,
     message_id: str = "msg-1",
+    rfc_message_id: str | None = "<msg-1@example.com>",
     subject: str = "Security alert: meeting invite",
     sender: str = "Fictional Sender <sender@example.com>",
     date: str = "Mon, 21 Jul 2026 10:00:00 -0400",
@@ -32,6 +33,8 @@ def make_payload(
         {"name": "Date", "value": date},
         {"name": "To", "value": to},
     ]
+    if rfc_message_id is not None:
+        headers.append({"name": "Message-ID", "value": rfc_message_id})
     headers.extend(extra_headers or [])
     return {
         "id": message_id,

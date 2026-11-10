@@ -122,6 +122,7 @@ from ..paths import (
 )
 from ..process_email import (
     EmailData,
+    fallback_message_id,
     generate_forensic_markdown,
     read_report_frontmatter,
 )
@@ -196,11 +197,19 @@ def _body_hash(parsed: ParsedMboxMessage) -> str:
 
 
 def _fallback_id(parsed: ParsedMboxMessage) -> str:
-    """Deterministic id for a message without a Message-ID header."""
-    material = "\n".join(
-        [parsed.sender, parsed.subject, parsed.date_header, parsed.body_plain[:1000]]
+    """Deterministic id for a message without a Message-ID header.
+
+    The shared helper in :mod:`gmail_toolkit.process_email`, so the
+    live path computes the same id for the same message and the two
+    dedupe against each other. It hashes only sender, subject, date
+    header, and the first 1,000 plain characters, so two different
+    messages can share one; comparing full-body hashes separates a
+    true duplicate (identical body) from a collision (same id,
+    different body).
+    """
+    return fallback_message_id(
+        parsed.sender, parsed.subject, parsed.date_header, parsed.body_plain
     )
-    return f"mbox-{hashlib.sha256(material.encode('utf-8')).hexdigest()[:12]}"
 
 
 def _report_paths_by_id(sender_dir: Path) -> dict[str, Path]:
@@ -237,6 +246,7 @@ def _to_email_data(parsed: ParsedMboxMessage, message_id: str) -> EmailData:
     """Map a parsed mbox message onto the forensic pipeline's shape."""
     return {
         "id": message_id,
+        "gmail_id": None,
         "subject": parsed.subject or "(No Subject)",
         "sender": parsed.sender or "Unknown Sender",
         "date": parsed.date,

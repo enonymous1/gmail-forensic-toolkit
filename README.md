@@ -21,7 +21,11 @@ What it does, in one line each:
   type (Email / Meeting / Notification / Draft), and scope (Direct / Group /
   Broadcast), plus tracking-pixel and redirect-link counts. The raw JSON,
   HTML, and plain-text sources are cached alongside each report, so reports
-  can be rebuilt offline later.
+  can be rebuilt offline later. `archive recent` fetches the newest
+  message(s) overall (or matching `--query`) the same way. A message
+  already archived — from a Takeout import or an earlier live run — is
+  skipped, not written twice; the dedup key is the RFC `Message-ID`
+  header, so live and Takeout archives dedupe against each other.
 - **Organise** a sender's inbox messages under a hierarchical Gmail label,
   `Archive-Brands/<Brand>/<Sender>`, using `batchModify` — with `--dry-run`
   to see what would move first.
@@ -189,6 +193,10 @@ gmail-toolkit scrape discovery --max-results 500
 # Archive one sender (exports/<Brand>/<Sender>/)
 gmail-toolkit archive contact sender@example.com --limit 100
 
+# Archive the newest message overall (or --query "in:inbox" for the
+# newest matching a search); already-archived messages are skipped
+gmail-toolkit archive recent --limit 1 --save-eml
+
 # Import a Google Takeout .mbox file instead (same exports layout,
 # offline, no Gmail API call or OAuth)
 gmail-toolkit mbox import ~/Takeout/Mail/"All Mail.mbox" --limit 1000
@@ -307,7 +315,7 @@ override flag differs by command:
 | Command | Default output | Override |
 |---|---|---|
 | `scrape discovery` | `exports/Contact_Directory.csv` | `--output` |
-| `archive contact`, `batch process` | `exports/<Brand>/<Sender>/` | `--exports-dir` |
+| `archive contact`, `archive recent`, `batch process` | `exports/<Brand>/<Sender>/` | `--exports-dir` |
 | `mbox import` | `exports/<Brand>/<Sender>/` | `--exports-dir` |
 | `labels inventory` | `exports/labels/labels.json` | `--output` |
 | `labels details` | `exports/labels/details/` | `--output-dir` |

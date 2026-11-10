@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.37.0. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.38.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -310,7 +310,10 @@ copy of the file free beside the source while it runs.
 - **No backfill.** `--save-eml` and `--extract-attachments` cover
   newly imported or archived messages only. Re-importing skips
   existing messages as duplicates, so it will not add `.eml` files
-  or attachments to them.
+  or attachments to them. The live archive dedupes the same way:
+  `archive contact` and `archive recent` skip a message whose
+  `Message-ID` is already archived (from a Takeout import or an
+  earlier live run) instead of writing a second copy.
 - **The viewer is read-only and local.** It cannot organize
   anything (no buttons, no sign-in, binds `127.0.0.1` only).
   Organizing happens only through the `organize` commands above.

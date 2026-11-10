@@ -653,6 +653,7 @@ def _indexed_exports(tmp_path: Path, count: int = 150) -> Path:
         sender_dir.mkdir(parents=True, exist_ok=True)
         data: EmailData = {
             "id": f"idx-{i}",
+            "gmail_id": None,
             "subject": f"Report {i:03d}",
             "sender": "Fictional Sender <sender@example.com>",
             "date": base + timedelta(hours=i),

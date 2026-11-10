@@ -25,7 +25,10 @@ def test_parse_multipart_first_body_wins(payload):
     assert "Hello" in data["body_html"]
     assert "attachment" not in data["body_html"]
     assert data["body_plain"] == "Hello"
-    assert data["id"] == "msg-1"
+    # The canonical id is the RFC Message-ID header, not the API id;
+    # the API id is kept separately so the two never get confused.
+    assert data["id"] == "<msg-1@example.com>"
+    assert data["gmail_id"] == "msg-1"
     assert data["subject"] == "Security alert: meeting invite"
 
 
@@ -115,3 +118,71 @@ def test_save_source_files_writes_json_html_and_text(tmp_path, payload):
     )
     assert "Hello" in (source_dir / "2026-07-21_1000_Subject.html").read_text()
     assert (source_dir / "2026-07-21_1000_Subject.txt").read_text() == "Hello"
+
+
+def test_forensic_markdown_writes_rfc_message_id_and_gmail_id(payload):
+    data = parse_gmail_payload(payload)
+    output = generate_forensic_markdown(data, "Example")
+    assert "MessageID: <msg-1@example.com>" in output
+    assert "GmailID: msg-1" in output
+
+
+def test_forensic_markdown_omits_gmail_id_without_api_id():
+    data = {
+        "id": "<takeout@example.com>",
+        "gmail_id": None,
+        "subject": "Takeout message",
+        "sender": "Fictional Sender <sender@example.com>",
+        "date": None,
+        "body_html": "",
+        "body_plain": "body",
+        "headers": {"subject": "Takeout message", "from": "x"},
+        "raw_json": {},
+    }
+    output = generate_forensic_markdown(data, "Example")
+    assert "MessageID: <takeout@example.com>" in output
+    assert "GmailID" not in output
+
+
+def test_parse_missing_message_id_uses_deterministic_fallback():
+    first = parse_gmail_payload(make_payload(rfc_message_id=None))
+    second = parse_gmail_payload(make_payload(rfc_message_id=None))
+    assert first["id"].startswith("mbox-")
+    assert first["id"] == second["id"]
+    assert first["id"] != "msg-1"
+    assert first["gmail_id"] == "msg-1"
+
+
+def test_live_and_mbox_fallbacks_are_each_deterministic():
+    """Each parser's fallback is deterministic within its own path.
+
+    The two can differ for the same header-less message: the mbox
+    parser keeps the body's trailing newline (``'Hello\\n'``) while
+    the API returns it without one (``'Hello'``), so the hashed
+    material differs. Header-less messages therefore dedupe within a
+    path, not across paths. That is accepted: virtually every real
+    message carries a Message-ID header, and that path dedupes
+    across both (see test_live_archive_skips_takeout_imported_message).
+    Stripping the body in the hash would break dedup for header-less
+    messages already imported under the unstripped id.
+    """
+    from email import message_from_string
+
+    from gmail_toolkit.cli.mbox import _fallback_id
+    from gmail_toolkit.mbox_parser import parse_message
+
+    raw = (
+        "From: Fictional Sender <sender@example.com>\n"
+        "Date: Mon, 21 Jul 2026 10:00:00 -0400\n"
+        "Subject: Security alert: meeting invite\n"
+        "To: recipient@example.com\n"
+        'Content-Type: text/plain; charset="utf-8"\n'
+        "\n"
+        "Hello\n"
+    )
+    first = _fallback_id(parse_message(message_from_string(raw)))
+    second = _fallback_id(parse_message(message_from_string(raw)))
+    assert first == second
+    assert first.startswith("mbox-")
+    live = parse_gmail_payload(make_payload(rfc_message_id=None))
+    assert live["id"].startswith("mbox-")

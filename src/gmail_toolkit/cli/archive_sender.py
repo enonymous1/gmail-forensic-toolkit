@@ -1,8 +1,9 @@
-"""Archive every message from one sender as forensic Markdown."""
+"""Archive messages from Gmail as forensic Markdown."""
 
 from __future__ import annotations
 
 import hashlib
+from email.utils import parseaddr
 from pathlib import Path
 
 import typer
@@ -23,20 +24,38 @@ from ..process_email import (
     save_source_files,
 )
 from ..services import GmailService
+from .mbox import _DedupeTracker
 from .validators import positive_int_callback
 
-app = typer.Typer(help="Archive emails from a specific sender.")
+app = typer.Typer(help="Archive emails from Gmail.")
 
 
-def archive_contact(
+def _warn_missing_brands(brands_path: Path | None) -> None:
+    if brands_path is not None and not Path(brands_path).exists():
+        # A mistyped --brands path must not silently fall back to the
+        # built-in brands: say so, then fall back (load_brands' contract).
+        typer.echo(
+            f"Warning: brands file not found: {brands_path}; using built-in defaults."
+        )
+
+
+def archive_message_ids(
     service: GmailService,
-    email: str,
-    limit: int = 50,
+    message_ids: list[str],
+    *,
     brands_path: Path | None = None,
     exports_dir: Path = Path("exports"),
     save_eml: bool = False,
-) -> int:
-    """Archive messages from *email*; return the number archived.
+) -> tuple[int, int]:
+    """Archive the given Gmail message ids; return ``(archived, skipped)``.
+
+    A message whose Message-ID is already in its destination sender
+    directory (from a Takeout import or an earlier live archive) or
+    already seen in this run is skipped, not written twice. The check
+    is the mbox importer's dedup tracker, so live and Takeout archives
+    dedupe against each other on the same identifier (the RFC
+    ``Message-ID`` header, or the shared deterministic fallback for
+    messages without one).
 
     With ``save_eml`` set, each message is also fetched in ``raw``
     format (one extra batched fetch for the run, in the same order)
@@ -44,23 +63,11 @@ def archive_contact(
     filename and SHA-256 recorded in frontmatter. Off by default:
     the raw fetch doubles the messages.get calls for the run.
     """
-    if brands_path is not None and not Path(brands_path).exists():
-        # A mistyped --brands path must not silently fall back to the
-        # built-in brands: say so, then fall back (load_brands' contract).
-        typer.echo(
-            f"Warning: brands file not found: {brands_path}; using built-in defaults."
-        )
-    query = f"from:{email}"
-    typer.echo(f"Archiving messages from: {email}")
-
-    message_ids = list_message_ids(service, query=query, max_results=limit)
     if not message_ids:
         typer.echo("No messages found.")
-        return 0
+        return 0, 0
 
-    brand = resolve_brand(email, brands_path)
-    sender_dir = get_sender_directory(exports_dir, brand, email)
-
+    # One batch call per chunk of messages, not one get per message.
     full_messages = batch_get_messages(service, message_ids)
     raw_messages = (
         batch_get_messages(service, message_ids, message_format="raw")
@@ -73,10 +80,22 @@ def archive_contact(
             f"{len(full_messages)} archived; refusing to pair them."
         )
 
+    tracker = _DedupeTracker(exports_dir)
     archived = 0
-    # One batch call per chunk of messages, not one get per message.
+    skipped = 0
     for raw_msg, raw_payload in zip(full_messages, raw_messages, strict=True):
         email_data = parse_gmail_payload(raw_msg)
+        message_id = email_data["id"] or ""
+        # Bare address for the directory, mirroring the mbox importer
+        # (which uses the parsed sender_address, not the From header).
+        _name, address = parseaddr(email_data["sender"])
+        sender_email = address or email_data["sender"]
+        brand = resolve_brand(email_data["sender"], brands_path)
+        sender_dir = get_sender_directory(exports_dir, brand, sender_email)
+        if tracker.is_duplicate(message_id, sender_dir):
+            typer.echo(f"  Skipped (already archived): {email_data['subject']}")
+            skipped += 1
+            continue
         base_name = get_base_filename(email_data["date"], email_data["subject"])
 
         md_path = next_available_path(sender_dir / f"{base_name}.md")
@@ -103,6 +122,36 @@ def archive_contact(
         save_source_files(email_data, sender_dir, md_path.stem)
         typer.echo(f"  Archived: {md_path.name}")
         archived += 1
+    return archived, skipped
+
+
+def archive_contact(
+    service: GmailService,
+    email: str,
+    limit: int = 50,
+    brands_path: Path | None = None,
+    exports_dir: Path = Path("exports"),
+    save_eml: bool = False,
+) -> int:
+    """Archive messages from *email*; return the number archived.
+
+    Messages already archived are skipped, not written twice; the
+    skipped count is reported but not returned.
+    """
+    _warn_missing_brands(brands_path)
+    query = f"from:{email}"
+    typer.echo(f"Archiving messages from: {email}")
+
+    message_ids = list_message_ids(service, query=query, max_results=limit)
+    archived, skipped = archive_message_ids(
+        service,
+        message_ids,
+        brands_path=brands_path,
+        exports_dir=exports_dir,
+        save_eml=save_eml,
+    )
+    if skipped:
+        typer.echo(f"{skipped} already archived, skipped.")
     return archived
 
 
@@ -137,6 +186,51 @@ def contact(
         exports_dir=exports_dir,
         save_eml=save_eml,
     )
+
+
+@app.command()
+def recent(
+    limit: int = typer.Option(
+        1,
+        "--limit",
+        callback=positive_int_callback,
+        help="Maximum messages to archive, newest first.",
+    ),
+    query: str | None = typer.Option(
+        None,
+        "--query",
+        help="Gmail search query; newest matching messages. Omit for newest overall.",
+    ),
+    brands_path: Path | None = typer.Option(
+        None, "--brands", help="Brands JSON file (defaults to built-in brands)."
+    ),
+    exports_dir: Path = typer.Option(
+        Path("exports"), "--exports-dir", help="Root directory for exports."
+    ),
+    save_eml: bool = typer.Option(
+        False,
+        "--save-eml",
+        help="Fetch each message raw too; save <stem>.eml beside its report.",
+    ),
+) -> None:
+    """Archive the newest messages (optionally matching a Gmail search)."""
+    _warn_missing_brands(brands_path)
+    service = get_gmail_service()
+    if query:
+        typer.echo(f"Archiving the newest {limit} message(s) matching: {query}")
+    else:
+        typer.echo(f"Archiving the newest {limit} message(s)")
+    message_ids = list_message_ids(service, query=query, max_results=limit)
+    archived, skipped = archive_message_ids(
+        service,
+        message_ids,
+        brands_path=brands_path,
+        exports_dir=exports_dir,
+        save_eml=save_eml,
+    )
+    if skipped:
+        typer.echo(f"{skipped} already archived, skipped.")
+    typer.echo(f"{archived} archived.")
 
 
 if __name__ == "__main__":

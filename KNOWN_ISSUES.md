@@ -53,7 +53,10 @@ so they are unverified until they are:
 
 - `organize apply` (the dry run was exercised; the live apply was
   not). Run `organize apply --dry-run` first, as in `WORKFLOW.md`.
-- Live Gmail archive and Calendar export (`archive sender`,
-  `calendar export`). All prior work on this account was offline
-  Takeout import; the only live API calls made so far are the labels
-  list (works) and the filters list (503, above).
+- Live Gmail archive and Calendar export (`archive contact`,
+  `archive recent`, `calendar export`). All prior work on this account
+  was offline Takeout import; the only live API calls made so far are
+  the labels list (works) and the filters list (503, above). The
+  smallest first live archive run is `archive recent --limit 1
+  --save-eml`: one newest message, skipped outright if it is already
+  archived.

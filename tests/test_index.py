@@ -45,6 +45,7 @@ def _make_report(
         headers["labelids"] = labelids
     data: EmailData = {
         "id": message_id,
+        "gmail_id": None,
         "subject": subject,
         "sender": sender,
         "date": date,
@@ -271,6 +272,7 @@ def test_schema_v2_columns(tmp_path: Path) -> None:
     sender_dir = ensure_directory(root / "Example" / "sender_at_example_com")
     data: EmailData = {
         "id": "msg-v2",
+        "gmail_id": None,
         "subject": "Threaded message",
         "sender": "Fictional Sender <sender@example.com>",
         "date": datetime(2026, 7, 21, 10, 0, tzinfo=timezone.utc),
@@ -385,6 +387,7 @@ def test_schema_v3_attachment_paths(tmp_path: Path) -> None:
     sender_dir = ensure_directory(root / "Example" / "sender_at_example_com")
     data: EmailData = {
         "id": "msg-v3",
+        "gmail_id": None,
         "subject": "With extracted attachment",
         "sender": "Fictional Sender <sender@example.com>",
         "date": datetime(2026, 7, 21, 10, 0, tzinfo=timezone.utc),

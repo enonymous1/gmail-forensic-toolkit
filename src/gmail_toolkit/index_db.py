@@ -164,6 +164,16 @@ def _create_schema(connection: sqlite3.Connection) -> None:
             ON participants (address);
         CREATE INDEX IF NOT EXISTS idx_participants_report
             ON participants (report_path);
+        -- Narrow indexes so the home page counts, the per-day
+        -- aggregation, and the sender/brand/date filters read the
+        -- index instead of scanning the whole messages table (whose
+        -- body column makes a full scan expensive at 300k rows).
+        CREATE INDEX IF NOT EXISTS idx_messages_sender
+            ON messages (sender);
+        CREATE INDEX IF NOT EXISTS idx_messages_brand
+            ON messages (brand);
+        CREATE INDEX IF NOT EXISTS idx_messages_date_utc
+            ON messages (date_utc);
         CREATE TABLE IF NOT EXISTS labels (
             id TEXT PRIMARY KEY,
             name TEXT NOT NULL DEFAULT '',
@@ -907,6 +917,51 @@ def _set_fts_complete(connection: sqlite3.Connection, complete: bool) -> None:
     )
 
 
+def _store_home_summary(connection: sqlite3.Connection) -> None:
+    """Cache the home page aggregates in ``meta``.
+
+    The home page only shows counts and a date range, but computing
+    them live is two full-table aggregations on every load — and the
+    expression wrappers (``NULLIF``, ``date(...)``, ``CASE WHEN``)
+    defeat the indexes, so each load scans the whole messages table
+    (whose body column makes that expensive at 300k rows). Computing
+    them once here, while the index is already being written, makes
+    the home page a single-row lookup. The summary is exactly as
+    fresh as the index itself, since both are rewritten by
+    build/update. The day definition matches the viewer's: the epoch
+    when the table has it, else the wall-clock date string.
+    """
+    has_epoch = any(
+        row[1] == "date_utc"
+        for row in connection.execute("PRAGMA table_info(messages)")
+    )
+    if has_epoch:
+        day = "COALESCE(date(date_utc, 'unixepoch'), 'Undated')"
+    else:
+        day = "COALESCE(NULLIF(substr(date, 1, 10), 'Unknown'), 'Undated')"
+    reports, senders, brands = connection.execute(
+        "SELECT COUNT(*), COUNT(DISTINCT NULLIF(sender, '')),"
+        " COUNT(DISTINCT NULLIF(brand, '')) FROM messages"
+    ).fetchone()
+    days, oldest, newest = connection.execute(
+        f"SELECT COUNT(DISTINCT {day}),"
+        f" MIN(CASE WHEN {day} != 'Undated' THEN {day} END),"
+        f" MAX(CASE WHEN {day} != 'Undated' THEN {day} END) FROM messages"
+    ).fetchone()
+    summary = {
+        "reports": int(reports),
+        "senders": int(senders),
+        "brands": int(brands),
+        "days": int(days),
+        "oldest": str(oldest or ""),
+        "newest": str(newest or ""),
+    }
+    connection.execute(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES ('home_summary', ?)",
+        (json.dumps(summary),),
+    )
+
+
 def build_index(
     exports_dir: Path | str,
     db_path: Path | str | None = None,
@@ -947,6 +1002,7 @@ def build_index(
         _rebuild_fts(connection)
         _set_fts_complete(connection, True)
         labels, events = _refresh_labels_events(connection, root)
+        _store_home_summary(connection)
         connection.commit()
     finally:
         connection.close()
@@ -1033,6 +1089,10 @@ def update_index(
                 "brands": 0,
                 **counts,
             }
+        # The schema is current, but a newer release may have added
+        # indexes; creating them is idempotent, so an update picks
+        # them up without a full rebuild.
+        _create_schema(connection)
         stored = {
             row["report_path"]: (row["mtime"], row["size"])
             for row in connection.execute(
@@ -1084,6 +1144,7 @@ def update_index(
         if added + updated + removed > 0 or not _fts_complete(connection):
             _rebuild_fts(connection)
             _set_fts_complete(connection, True)
+        _store_home_summary(connection)
         connection.commit()
         total = connection.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
     finally:

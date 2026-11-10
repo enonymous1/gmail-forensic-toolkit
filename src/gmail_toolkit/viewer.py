@@ -286,6 +286,58 @@ def _index_brand_counts_by_count(
     ]
 
 
+def _read_home_summary(connection: sqlite3.Connection) -> dict[str, Any] | None:
+    """The cached home page aggregates from ``meta``, or ``None``.
+
+    ``None`` when the index predates the summary (built before this
+    release and never updated since); the caller falls back to
+    computing the counts live.
+    """
+    row = connection.execute(
+        "SELECT value FROM meta WHERE key = 'home_summary'"
+    ).fetchone()
+    if row is None:
+        return None
+    try:
+        summary = json.loads(row[0])
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(summary, dict):
+        return None
+    try:
+        return {
+            "reports": int(summary["reports"]),
+            "senders": int(summary["senders"]),
+            "brands": int(summary["brands"]),
+            "days": int(summary["days"]),
+            "oldest": str(summary["oldest"]),
+            "newest": str(summary["newest"]),
+        }
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _index_date_summary(
+    connection: sqlite3.Connection, has_epoch: bool
+) -> tuple[int, str, str]:
+    """(day count, oldest day, newest day) for the home page.
+
+    A single aggregate over the day expression, not the full per-day
+    GROUP BY: the home page only shows how many days there are and
+    the range, and building the whole (day, count) list just to count
+    it and find its ends is the slowest query on the page. The day
+    count includes 'Undated' (as the dates page does); the range is
+    over dated days only, since 'Undated' sorts after every date.
+    """
+    day = _day_expression(has_epoch)
+    row = connection.execute(
+        f"SELECT COUNT(DISTINCT {day}),"
+        f" MIN(CASE WHEN {day} != 'Undated' THEN {day} END),"
+        f" MAX(CASE WHEN {day} != 'Undated' THEN {day} END) FROM messages"
+    ).fetchone()
+    return int(row[0]), str(row[1] or ""), str(row[2] or "")
+
+
 def _index_date_counts(
     connection: sqlite3.Connection, has_epoch: bool
 ) -> list[tuple[str, int]]:
@@ -322,14 +374,27 @@ def _scan_date_counts(
     return dated + [item for item in counts.items() if item[0] == "Undated"]
 
 
-def _date_range(rows: list[tuple[str, int]]) -> str:
-    """``'oldest to newest'`` for the dated rows, ``''`` when none."""
+def _date_range_parts(
+    rows: list[tuple[str, int]],
+) -> tuple[str, str]:
+    """(oldest, newest) dated day from per-day rows, ``''`` when none.
+
+    The rows are newest-first with 'Undated' last; the range is over
+    dated days only, so 'Undated' is skipped.
+    """
     dated = [day for day, _ in rows if day != "Undated"]
     if not dated:
+        return "", ""
+    return dated[-1], dated[0]
+
+
+def _date_range_from_parts(oldest: str, newest: str) -> str:
+    """``'oldest to newest'``, a single day, or ``''`` when none."""
+    if not oldest or not newest:
         return ""
-    if len(dated) == 1:
-        return dated[0]
-    return f"{dated[-1]} to {dated[0]}"
+    if oldest == newest:
+        return oldest
+    return f"{oldest} to {newest}"
 
 
 def _index_facet_values(
@@ -695,8 +760,19 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
         if state is not None:
             connection, has_epoch = state
             try:
-                report_count, sender_count, brand_count = _index_counts(connection)
-                date_rows = _index_date_counts(connection, has_epoch)
+                summary = _read_home_summary(connection)
+                if summary is not None:
+                    report_count = summary["reports"]
+                    sender_count = summary["senders"]
+                    brand_count = summary["brands"]
+                    day_count = summary["days"]
+                    oldest_day = summary["oldest"]
+                    newest_day = summary["newest"]
+                else:
+                    report_count, sender_count, brand_count = _index_counts(connection)
+                    day_count, oldest_day, newest_day = _index_date_summary(
+                        connection, has_epoch
+                    )
             finally:
                 connection.close()
         else:
@@ -705,14 +781,16 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
             sender_count = len({r["sender"] for r in reports if r["sender"]})
             brand_count = len({r["brand"] for r in reports if r["brand"]})
             date_rows = _scan_date_counts(reports)
+            day_count = len(date_rows)
+            oldest_day, newest_day = _date_range_parts(date_rows)
         return render_template(
             "index.html",
             exports_dir=str(root),
             report_count=report_count,
             sender_count=sender_count,
             brand_count=brand_count,
-            day_count=len(date_rows),
-            date_range=_date_range(date_rows),
+            day_count=day_count,
+            date_range=_date_range_from_parts(oldest_day, newest_day),
             label_count=len(labels),
             filter_count=len(filters),
             event_count=len(events),

@@ -831,3 +831,84 @@ def test_build_index_parallel_fts_matches_sequential(tmp_path: Path) -> None:
     index_db.build_index(root, root / "seq.db")
     assert _index_dump(root / "par.db") == _index_dump(root / "seq.db")
     assert len(index_db.search_index(root / "par.db", "body", limit=2500)) == 2500
+
+
+def test_update_creates_new_message_indexes(exports_dir: Path, tmp_path: Path) -> None:
+    """An update picks up indexes added since the database was built,
+    without a full rebuild: drop them, update, and they are back."""
+    db = tmp_path / "index.db"
+    index_db.build_index(exports_dir, db)
+    connection = sqlite3.connect(db)
+    for name in ("idx_messages_sender", "idx_messages_brand", "idx_messages_date_utc"):
+        assert connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?",
+            (name,),
+        ).fetchone()
+        connection.execute(f"DROP INDEX {name}")
+    connection.commit()
+    connection.close()
+    index_db.update_index(exports_dir, db)
+    connection = sqlite3.connect(db)
+    try:
+        for name in (
+            "idx_messages_sender",
+            "idx_messages_brand",
+            "idx_messages_date_utc",
+        ):
+            assert connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?",
+                (name,),
+            ).fetchone()
+    finally:
+        connection.close()
+
+
+def test_build_stores_home_summary(exports_dir: Path, tmp_path: Path) -> None:
+    """build_index caches the home page aggregates in meta."""
+    db = tmp_path / "index.db"
+    index_db.build_index(exports_dir, db)
+    connection = sqlite3.connect(db)
+    try:
+        row = connection.execute(
+            "SELECT value FROM meta WHERE key = 'home_summary'"
+        ).fetchone()
+    finally:
+        connection.close()
+    assert row is not None
+    summary = json.loads(row[0])
+    assert summary["reports"] == 3
+    assert summary["senders"] == 2
+    assert summary["brands"] == 2
+    assert summary["days"] == 3
+    assert summary["oldest"] == "2026-07-21"
+    assert summary["newest"] == "2026-07-22"
+
+
+def test_update_refreshes_home_summary(exports_dir: Path, tmp_path: Path) -> None:
+    """update_index rewrites the cached summary after a change."""
+    db = tmp_path / "index.db"
+    index_db.build_index(exports_dir, db)
+    sender_dir = exports_dir / "Example" / "sender_at_example_com"
+    (sender_dir / "2026-07-23_0800_Extra.md").write_text(
+        _make_report(
+            sender="Fictional Sender <sender@example.com>",
+            subject="Extra report",
+            date=datetime(2026, 7, 23, 8, 0, tzinfo=timezone.utc),
+            brand="Example",
+            body_plain="zebra stripes",
+            message_id="msg-4",
+        ),
+        encoding="utf-8",
+    )
+    index_db.update_index(exports_dir, db)
+    connection = sqlite3.connect(db)
+    try:
+        row = connection.execute(
+            "SELECT value FROM meta WHERE key = 'home_summary'"
+        ).fetchone()
+    finally:
+        connection.close()
+    summary = json.loads(row[0])
+    assert summary["reports"] == 4
+    assert summary["days"] == 4
+    assert summary["newest"] == "2026-07-23"

@@ -865,6 +865,9 @@ def test_index_without_date_utc(tmp_path: Path) -> None:
 
     root = _indexed_exports(tmp_path)
     connection = sqlite3.connect(root / "index.db")
+    # A genuine pre-v6 database never had the date_utc index, so drop
+    # it before dropping the column it depends on.
+    connection.execute("DROP INDEX IF EXISTS idx_messages_date_utc")
     connection.execute("ALTER TABLE messages DROP COLUMN date_utc")
     connection.commit()
     connection.close()
@@ -1072,13 +1075,17 @@ def test_report_page_opens_preview_in_modal(tmp_path: Path) -> None:
     assert 'id="preview-dialog"' not in html
     assert "<iframe" not in html
     assert "No original HTML was saved" in html
-    # The inspector fragment links to the preview instead of embedding it.
+    # The inspector fragment opens the preview in its own modal dialog.
     html = client.get(
         "/report/Example/sender_at_example_com/2026-07-21_1000_Preview.md",
         query_string={"fragment": "1"},
     ).get_data(as_text=True)
-    assert "<iframe" not in html
+    assert 'id="inspector-preview-dialog"' in html
     assert "Original HTML" in html
+    assert (
+        '<iframe sandbox src="/preview/Example/sender_at_example_com/'
+        '2026-07-21_1000_Preview.md"' in html
+    )
     assert "/preview/Example/sender_at_example_com/" in html
 
 
@@ -1127,3 +1134,79 @@ def test_preview_resolves_cid_images(tmp_path: Path) -> None:
     assert "cid:logo.png" not in html
     assert "background: #e3e3e3" in html
     assert "pixel.gif" in html
+
+
+def test_index_date_summary(tmp_path: Path) -> None:
+    """The home page summary: day count and the range over dated days."""
+    from gmail_toolkit.viewer import _index_date_summary, _index_state
+
+    root = _indexed_exports(tmp_path)
+    state = _index_state(root)
+    assert state is not None
+    connection, has_epoch = state
+    try:
+        day_count, oldest, newest = _index_date_summary(connection, has_epoch)
+    finally:
+        connection.close()
+    # 150 hourly reports from 2026-07-01 span seven days, none undated.
+    assert day_count == 7
+    assert oldest == "2026-07-01"
+    assert newest == "2026-07-07"
+
+
+def test_index_date_summary_counts_undated_but_excludes_it_from_range(
+    tmp_path: Path,
+) -> None:
+    """An undated report counts as a day but does not move the range."""
+    from gmail_toolkit import index_db
+    from gmail_toolkit.viewer import _index_date_summary, _index_state
+
+    root = _indexed_exports(tmp_path)
+    (root / "Example" / "sender_at_example_com" / "nodate.md").write_text(
+        _REPORT_NO_DATE, encoding="utf-8"
+    )
+    index_db.update_index(root)
+    state = _index_state(root)
+    assert state is not None
+    connection, has_epoch = state
+    try:
+        day_count, oldest, newest = _index_date_summary(connection, has_epoch)
+    finally:
+        connection.close()
+    assert day_count == 8
+    assert oldest == "2026-07-01"
+    assert newest == "2026-07-07"
+
+
+def test_home_page_shows_day_count_and_range(tmp_path: Path) -> None:
+    root = _indexed_exports(tmp_path)
+    client = create_app(root).test_client()
+    html = client.get("/").get_data(as_text=True)
+    assert "7 day(s)" in html
+    assert "2026-07-01 to 2026-07-07" in html
+
+
+def test_home_page_uses_cached_summary(tmp_path: Path) -> None:
+    """The home page reads the cached aggregates, not live scans."""
+    root = _indexed_exports(tmp_path)
+    client = create_app(root).test_client()
+    html = client.get("/").get_data(as_text=True)
+    assert "150 report(s)" in html
+    assert "7 day(s)" in html
+    assert "2026-07-01 to 2026-07-07" in html
+
+
+def test_home_page_falls_back_without_cached_summary(tmp_path: Path) -> None:
+    """An index built before the summary still renders, computed live."""
+    import sqlite3
+
+    root = _indexed_exports(tmp_path)
+    connection = sqlite3.connect(root / "index.db")
+    connection.execute("DELETE FROM meta WHERE key = 'home_summary'")
+    connection.commit()
+    connection.close()
+    client = create_app(root).test_client()
+    html = client.get("/").get_data(as_text=True)
+    assert "150 report(s)" in html
+    assert "7 day(s)" in html
+    assert "2026-07-01 to 2026-07-07" in html

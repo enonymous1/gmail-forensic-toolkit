@@ -296,7 +296,12 @@ gmail-toolkit calendar events --all
 # alt text, so the layout still reads. It serves the result with a
 # Content-Security-Policy that blocks every external load, so no
 # tracking pixel fires and nothing can run or navigate the viewer.
-# Reports without a saved .eml say so instead of a preview.
+# Reports without a saved .eml say so instead of a preview. On the
+# reports page the inspector opens the same preview in its own modal
+# from the "Original HTML" button. The home page reads its counts
+# from a summary the index build/update caches, so it loads in
+# milliseconds even at 300k reports; an index built before the
+# summary computes the counts live until its next update.
 # Click a column header to sort: on /reports the sort runs
 # server-side across the whole index (date, brand, sender, subject,
 # type, scope; the arrow shows the direction, the pager keeps it),

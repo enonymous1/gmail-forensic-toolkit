@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.40.0 — 2026-11-10
+
+### Added
+
+- The inspector on the reports page opens the HTML preview in its
+  own modal dialog from the "Original HTML" button, the same modal
+  the full report page has; the "open in a new tab" link stays
+  alongside it.
+
+### Fixed
+
+- The home page was slow at 300k reports because it ran two
+  full-table aggregations on every load — and the expression wrappers
+  (`NULLIF`, `date(...)`, `CASE WHEN`) defeat the indexes, so each
+  load scanned the whole messages table. The index build/update now
+  caches the home page aggregates (report/sender/brand/day counts
+  plus the oldest/newest day) in `meta` under `home_summary`, and
+  the home page reads that single row: measured 0.001s on a 300k-row
+  index, down from ~0.9s. An index built before the summary computes
+  the counts live until its next update, which writes the summary.
+  The same release adds narrow indexes on `messages(sender)`,
+  `messages(brand)`, and `messages(date_utc)`; an `index update`
+  creates them on an existing database without a rebuild (no schema
+  version bump).
+
 ## 2.39.0 — 2026-11-10
 
 ### Added

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.42.1 — 2026-11-10
+
+- **diag4 verdict fix.** `diag4_gmail_filters_pagination.py` gave a
+  "does NOT paginate" verdict off a 503 error response (top-level
+  keys `['error']`, 0 filters), which says nothing about pagination.
+  It now retries a 503 up to 3 times, only judges pagination on a
+  successful (HTTP 200) response, and reports "inconclusive" when
+  the endpoint keeps erroring. It also prints the client timeout
+  (120s per call) so the wait is visible. No toolkit code changed.
+
 ## 2.42.0 — 2026-11-10
 
 - **`filters import` reads Gmail's XML export.** `filters import

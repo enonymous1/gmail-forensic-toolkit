@@ -377,3 +377,167 @@ def test_filters_export_missing_file(tmp_path: Path) -> None:
     result = runner.invoke(app, ["filters", "export", str(tmp_path / "nope.md")])
     assert result.exit_code != 0
     assert "no such file" in result.output
+
+
+def _make_xml(entries: list[list[tuple[str, str]]]) -> str:
+    """Build a Gmail filter XML export from per-entry property lists."""
+    import xml.etree.ElementTree as ET
+
+    atom = "http://www.w3.org/2005/Atom"
+    apps = "http://schemas.google.com/apps/2006"
+    ET.register_namespace("", atom)
+    ET.register_namespace("apps", apps)
+    feed = ET.Element(f"{{{atom}}}feed")
+    for props in entries:
+        entry = ET.SubElement(feed, f"{{{atom}}}entry")
+        for name, value in props:
+            prop = ET.SubElement(entry, f"{{{apps}}}property")
+            prop.set("name", name)
+            prop.set("value", value)
+    return ET.tostring(feed, encoding="unicode")
+
+
+def test_parse_web_ui_filters_xml() -> None:
+    xml = _make_xml(
+        [
+            [
+                ("from", "news@example.com"),
+                ("label", "Example News"),
+                ("shouldArchive", "true"),
+            ],
+            [
+                ("hasTheWord", "list:(AMF Bowling Co.)"),
+                ("label", "Retail/~AMF Bowling~"),
+                ("shouldArchive", "true"),
+                ("shouldNeverSpam", "true"),
+            ],
+            [
+                ("from", "big@example.com"),
+                ("size", "5"),
+                ("sizeOperator", "s_sl"),
+                ("sizeUnit", "s_smb"),
+                ("shouldStar", "true"),
+            ],
+            [
+                ("from", "x@example.com"),
+                ("smartLabelToApply", "^smartlabel_promo"),
+                ("forwardTo", "fwd@example.com"),
+            ],
+            [
+                ("from", "multi@example.com"),
+                ("label", "One"),
+                ("label", "Two"),
+                ("shouldArchive", "true"),
+            ],
+            [("from", "bad@example.com"), ("bogusProp", "x")],
+            [("shouldArchive", "true")],
+        ]
+    )
+    filters, skipped = filters_module.parse_web_ui_filters_xml(xml)
+    assert [entry["id"] for entry in filters] == [
+        "imported-0001",
+        "imported-0002",
+        "imported-0003",
+        "imported-0004",
+        "imported-0005",
+    ]
+    assert filters[0]["criteria"] == {"from": "news@example.com"}
+    assert filters[0]["action"] == {
+        "addLabelIds": ["Example News"],
+        "removeLabelIds": ["INBOX"],
+    }
+    assert filters[1]["criteria"] == {"query": "list:(AMF Bowling Co.)"}
+    assert filters[1]["action"] == {
+        "addLabelIds": ["Retail/~AMF Bowling~"],
+        "removeLabelIds": ["INBOX", "SPAM"],
+    }
+    assert filters[2]["criteria"] == {
+        "from": "big@example.com",
+        "size": "5 MB",
+        "sizeComparison": "larger",
+    }
+    assert filters[2]["action"] == {"addLabelIds": ["STARRED"]}
+    assert filters[3]["action"] == {
+        "addLabelIds": ["CATEGORY_PROMOTIONS"],
+        "forwardTo": "fwd@example.com",
+    }
+    # A filter can carry several label properties.
+    assert filters[4]["action"]["addLabelIds"] == ["One", "Two"]
+    # The unknown property and the entry with no criteria are skipped.
+    assert skipped == [
+        (6, "unknown property 'bogusProp'"),
+        (7, "no criteria"),
+    ]
+
+
+def test_filters_import_xml_writes_json(tmp_path: Path) -> None:
+    source = tmp_path / "mailFilters.xml"
+    source.write_text(
+        _make_xml(
+            [
+                [
+                    ("from", "news@example.com"),
+                    ("label", "Example News"),
+                    ("shouldArchive", "true"),
+                ],
+                [
+                    ("hasTheWord", "list:(AMF Bowling Co.)"),
+                    ("label", "Retail/~AMF Bowling~"),
+                    ("shouldArchive", "true"),
+                ],
+            ]
+        ),
+        encoding="utf-8",
+    )
+    output = tmp_path / "filters.json"
+    result = runner.invoke(
+        app, ["filters", "import", str(source), "--output", str(output)]
+    )
+    assert result.exit_code == 0, result.output
+    data = json.loads(output.read_text(encoding="utf-8"))
+    assert len(data) == 2
+    assert data[0]["id"] == "imported-0001"
+    assert data[0]["criteria"] == {"from": "news@example.com"}
+    assert data[1]["criteria"] == {"query": "list:(AMF Bowling Co.)"}
+    assert "Imported 2 filter(s) from" in result.output
+    assert "not live API data" in result.output
+
+
+def test_filters_import_xml_round_trip() -> None:
+    """Export -> import -> export keeps the same XML properties."""
+    original = [
+        {
+            "id": "1",
+            "criteria": {"from": "news@example.com"},
+            "action": {
+                "addLabelIds": ["Example News"],
+                "removeLabelIds": ["INBOX"],
+            },
+        },
+        {
+            "id": "2",
+            "criteria": {
+                "query": "list:(AMF Bowling Co.)",
+                "size": "5MB",
+                "sizeComparison": "larger",
+            },
+            "action": {
+                "addLabelIds": ["Retail/~AMF Bowling~", "STARRED"],
+                "removeLabelIds": ["INBOX", "SPAM"],
+            },
+        },
+    ]
+    xml_first, _warnings = filters_module.filters_to_xml(original)
+    imported, skipped = filters_module.parse_web_ui_filters_xml(xml_first)
+    assert skipped == []
+    assert len(imported) == 2
+    xml_second, _warnings = filters_module.filters_to_xml(imported)
+    assert _xml_entries(xml_first) == _xml_entries(xml_second)
+
+
+def test_filters_import_unsupported_suffix(tmp_path: Path) -> None:
+    source = tmp_path / "filters.txt"
+    source.write_text("not a filter export", encoding="utf-8")
+    result = runner.invoke(app, ["filters", "import", str(source)])
+    assert result.exit_code != 0
+    assert "unsupported filter source" in result.output

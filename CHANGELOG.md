@@ -1,5 +1,32 @@
 # Changelog
 
+## 2.42.0 — 2026-11-10
+
+- **`filters import` reads Gmail's XML export.** `filters import
+  mailFilters.xml` parses the web UI's own Atom-feed export (the
+  format `filters export` writes) into `exports/filters/filters.json`,
+  so the viewer Filters page shows the complete filter list. This is
+  the fix for the incomplete API list (see below): the live API
+  returns only 346 of the account's 999 filters, but the XML export
+  carries all 999. The parser is the inverse of the export mapping
+  (criteria `from`/`to`/`subject`/`hasTheWord`/`doesNotHaveTheWord`/
+  `hasAttachment`/`excludeChats`/`size`+`sizeOperator`+`sizeUnit`;
+  actions `label`/`shouldStar`/`shouldTrash`/
+  `shouldAlwaysMarkAsImportant`/`smartLabelToApply`/`shouldArchive`/
+  `shouldMarkAsRead`/`shouldNeverSpam`/`shouldNeverMarkAsImportant`/
+  `forwardTo`), handles a filter applying several labels, and skips
+  entries with an unknown property or no criteria, with a reason.
+  Verified against a real 999-filter export: 999 parsed, 0 skipped,
+  and export -> import -> export round-trips losslessly. The Markdown
+  import (`.md`) is unchanged; the source is detected by suffix.
+- **`diagnostics/diag4_gmail_filters_pagination.py`** — the live
+  pagination test. It calls the filters endpoint, prints the raw
+  response's top-level keys (especially whether `nextPageToken` is
+  present), and follows a token page by page if one ever appears,
+  then gives a verdict: pagination or a partial set. Run it from the
+  project venv on the live account to settle the question
+  empirically instead of trusting the documentation.
+
 ## Resolved — 2026-11-10 (no code change)
 
 - **Gmail filters 503 cleared — but the API list is incomplete.**

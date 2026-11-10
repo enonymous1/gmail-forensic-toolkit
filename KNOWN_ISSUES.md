@@ -27,11 +27,15 @@ entry holds what is known and what to do about it.
 - **Impact:** the viewer Filters page shows only the 346 the API
   returns, not the full 999. The web UI export is the complete,
   authoritative filter list.
-- **Next step:** an XML-import path (read `mailFilters.xml` into
-  `exports/filters/filters.json`) would make the viewer show the
-  full set; `filters import` (2.37.0) currently reads only a
-  Markdown snapshot. There is no alternative API that lists the
-  missing filters.
+- **Workaround (2.42.0):** `gmail-toolkit filters import
+  mailFilters.xml` reads the web UI's own XML export into
+  `exports/filters/filters.json`, so the viewer shows all 999. Run
+  it after each web UI export to keep the viewer current; a later
+  `filters list` overwrites it with the API's (partial) list.
+- **Next step:** `diagnostics/diag4_gmail_filters_pagination.py`
+  tests the pagination question live on the account — run it from
+  the project venv and compare its verdict with the web UI export.
+  There is no alternative API that lists the missing filters.
 
 ## Live operations not yet exercised
 

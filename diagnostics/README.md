@@ -41,3 +41,21 @@ The fix that followed (2.32.1) raised the service timeout to 120s
 existing retry can work on it, instead of the timeout masking it.
 The 503 itself is server-side for the account and persists — see
 `KNOWN_ISSUES.md`.
+
+## The incomplete filters list (2026-11-10)
+
+The 503 cleared once the filter count dropped below 1,000, but the
+live list returns only 346 filters while a web UI export taken right
+after shows 999. The documentation says the endpoint does not
+paginate, so the question is whether the toolkit is missing pages
+or the API is returning a partial set:
+
+4. `diag4_gmail_filters_pagination.py` — the pagination test. Calls
+   the filters list, prints the raw response's top-level keys
+   (especially whether `nextPageToken` is present), and follows a
+   token page by page if one ever appears, then gives a verdict:
+   pagination, or a partial set. Run it on the live account to
+   settle the question empirically instead of trusting the
+   documentation. The workaround (2.42.0) is `filters import
+   mailFilters.xml`, which reads the web UI's complete XML export
+   into `exports/filters/filters.json` for the viewer.

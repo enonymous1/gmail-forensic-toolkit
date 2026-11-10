@@ -63,16 +63,19 @@ What it does, in one line each:
   `gmail.settings.basic` scope (there is no read-only filters scope);
   delete `credentials/token.json` once so the next run re-authorizes
   with it. The viewer's Filters page shows the list with each filter's
-  label IDs resolved to names via the label inventory. If the live
-  list fails (the endpoint 503s for some accounts — see
-  KNOWN_ISSUES.md), `filters import <file.md>` builds the same JSON
-  from the Gmail web UI's Filters page saved as a Markdown table, so
-  the viewer page works from that snapshot instead. `filters export
-  <file.md|file.json>` writes the same filters as Gmail's own import
-  XML (`mailFilters.xml`, Atom feed with Google Apps properties), the
-  format the web UI's "Import filters" accepts — the Gmail API does
-  not speak it at all, so the XML is the only way to make a filter
-  set restorable after a bulk delete. Import creates new filters and
+  label IDs resolved to names via the label inventory. The live list
+  works but returns only a subset of the account's filters for some
+  accounts (346 of 999 — see KNOWN_ISSUES.md), so the complete list
+  comes from the web UI's own export: `filters import <file.xml>`
+  reads Gmail's `mailFilters.xml` directly, and `filters import
+  <file.md>` reads the Filters page saved as a Markdown table. Either
+  builds the same JSON, so the viewer page works from that snapshot
+  instead. `filters export <file.md|file.json>` writes the same
+  filters as Gmail's own import XML (`mailFilters.xml`, Atom feed
+  with Google Apps properties), the format the web UI's "Import
+  filters" accepts — the Gmail API does not speak it at all, so the
+  XML is the only way to make a filter set restorable after a bulk
+  delete. Import creates new filters and
   auto-creates the labels they name. The XML uses label names; a live
   filter's opaque label IDs are resolved via the labels inventory
   (`exports/labels/labels.json`) when it exists, and an ID that cannot

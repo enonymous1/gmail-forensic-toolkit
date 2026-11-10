@@ -101,14 +101,13 @@ def list_cmd(
 # ``list:(id)`` / ``list:Name``; the actions are a comma list of
 # ``Skip Inbox``, ``Apply label "..."``, ``Never send it to Spam``,
 # ``Star it``. Values carry Markdown backslash escapes (``\\<``,
-# ``\\~``, ``\\&``, ...). This is the stopgap while the live
-# ``users.settings.filters.list`` endpoint 503s for the account (see
-# KNOWN_ISSUES.md): the import writes the same ``filters.json``
+# ``\\~``, ``\\&``, ...). The import writes the same ``filters.json``
 # shape the live list writes, so the viewer Filters page works
-# unchanged, and a later successful ``filters list`` overwrites it
-# with live data. A label name is used as its ``addLabelIds`` entry,
+# unchanged. A label name is used as its ``addLabelIds`` entry,
 # which is also the id the from-takeout labels inventory uses, so
-# the viewer resolves it to the same name.
+# the viewer resolves it to the same name. (The live list now works
+# but returns only a subset of the account's filters — 346 of 999 —
+# so the web-UI export is the complete source; see KNOWN_ISSUES.md.)
 
 _UNESCAPE_RE = re.compile(r"\\([!\"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])")
 _ROW_RE = re.compile(
@@ -218,7 +217,17 @@ def import_filters(source: Path, output: Path) -> int:
     """Import filters from a web-UI export into *output*; return count."""
     if not source.is_file():
         raise typer.BadParameter(f"no such file: {source}")
-    filters, skipped = parse_web_ui_filters(source.read_text(encoding="utf-8"))
+    text = source.read_text(encoding="utf-8")
+    if source.suffix.lower() == ".xml":
+        filters, skipped = parse_web_ui_filters_xml(text)
+        skip_label = "entry"
+    elif source.suffix.lower() == ".md":
+        filters, skipped = parse_web_ui_filters(text)
+        skip_label = "line"
+    else:
+        raise typer.BadParameter(
+            f"unsupported filter source: {source} (use .md or .xml)"
+        )
     ensure_directory(output.parent)
     write_text_atomic(output, json.dumps(filters, indent=2))
     from_count = sum(1 for entry in filters if "from" in entry["criteria"])
@@ -230,11 +239,12 @@ def import_filters(source: Path, output: Path) -> int:
         f"{labelled} apply a label"
     )
     for line_no, reason in skipped:
-        typer.echo(f"  skipped line {line_no}: {reason}")
+        typer.echo(f"  skipped {skip_label} {line_no}: {reason}")
     typer.echo(f"Saved to {output}")
     typer.echo("Snapshot from the Gmail web UI export, not live API data.")
     typer.echo(
-        "Re-run `gmail-toolkit filters list` when the API recovers to replace it."
+        "A later `gmail-toolkit filters list` overwrites it with the "
+        "API's list (which may be a subset — see KNOWN_ISSUES.md)."
     )
     return len(filters)
 
@@ -243,7 +253,8 @@ def import_filters(source: Path, output: Path) -> int:
 def import_cmd(
     source: Path = typer.Argument(
         ...,
-        help="Markdown table saved from the Gmail web UI Filters page.",
+        help="Markdown table or Atom-feed XML saved from the Gmail "
+        "web UI Filters page.",
     ),
     output: Path = typer.Option(
         Path("exports") / "filters" / "filters.json",
@@ -251,8 +262,148 @@ def import_cmd(
         help="Where to write the filter list JSON.",
     ),
 ) -> None:
-    """Import filters from a Gmail web UI export (Markdown table)."""
+    """Import filters from a Gmail web UI export (Markdown or XML)."""
     import_filters(source, output)
+
+
+# --- Import from a Gmail web-UI XML export ---------------------------------
+# The web UI's "Import filters" format (mailFilters.xml): an Atom feed
+# with Google Apps namespace properties, one <entry> per filter. This
+# is the inverse of the export mapping above, and the complete filter
+# list for the account — the live API returns only a subset (346 of
+# 999, see KNOWN_ISSUES.md), so the XML export is the authoritative
+# source for the viewer. A label name is used as its ``addLabelIds``
+# entry, which is also the id the from-takeout labels inventory uses,
+# so the viewer resolves it to the same name. Properties arrive as a
+# list of pairs, not a dict: one filter can carry several ``label``
+# properties, and a dict would keep only the last.
+
+_XML_CRITERIA = ("from", "to", "subject")
+_XML_ADD_LABEL = {
+    "shouldStar": "STARRED",
+    "shouldTrash": "TRASH",
+    "shouldAlwaysMarkAsImportant": "IMPORTANT",
+}
+_XML_REMOVE_LABEL = {
+    "shouldArchive": "INBOX",
+    "shouldMarkAsRead": "UNREAD",
+    "shouldNeverSpam": "SPAM",
+    "shouldNeverMarkAsImportant": "IMPORTANT",
+}
+_XML_SIZE_UNITS = {"s_sb": "B", "s_skb": "KB", "s_smb": "MB"}
+
+
+def _xml_bool(value: str | None) -> bool:
+    return (value or "").strip().lower() == "true"
+
+
+def _parse_xml_entry(
+    props: list[tuple[str, str]],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """One XML entry's properties -> (criteria, action).
+
+    Raises ``ValueError`` on a property this parser does not know, so
+    the entry is skipped rather than imported half-done.
+    """
+    criteria: dict[str, Any] = {}
+    add: list[str] = []
+    remove: list[str] = []
+    forward_to: str | None = None
+    size_value: str | None = None
+    size_operator: str | None = None
+    size_unit: str | None = None
+    for name, value in props:
+        if name in _XML_CRITERIA:
+            criteria[name] = value
+        elif name == "hasTheWord":
+            criteria["query"] = value
+        elif name == "doesNotHaveTheWord":
+            criteria["negatedQuery"] = value
+        elif name == "hasAttachment":
+            criteria["hasAttachment"] = _xml_bool(value)
+        elif name == "excludeChats":
+            criteria["excludeChats"] = _xml_bool(value)
+        elif name == "size":
+            size_value = value
+        elif name == "sizeOperator":
+            size_operator = value
+        elif name == "sizeUnit":
+            size_unit = value
+        elif name == "label":
+            add.append(value)
+        elif name in _XML_ADD_LABEL:
+            if _xml_bool(value):
+                add.append(_XML_ADD_LABEL[name])
+        elif name == "smartLabelToApply":
+            # Reverse lookup into _SMART_LABELS (defined below, in the
+            # export section — resolved at call time, not import time).
+            label = next(
+                (key for key, val in _SMART_LABELS.items() if val == value),
+                None,
+            )
+            if label is None:
+                raise ValueError(f"unknown smart label {value!r}")
+            add.append(label)
+        elif name in _XML_REMOVE_LABEL:
+            if _xml_bool(value):
+                remove.append(_XML_REMOVE_LABEL[name])
+        elif name == "forwardTo":
+            forward_to = value
+        else:
+            raise ValueError(f"unknown property {name!r}")
+    if size_value is not None:
+        unit = _XML_SIZE_UNITS.get(size_unit or "s_sb", "B")
+        criteria["size"] = f"{size_value} {unit}"
+        criteria["sizeComparison"] = "smaller" if size_operator == "s_ss" else "larger"
+    if not criteria:
+        raise ValueError("no criteria")
+    action: dict[str, Any] = {}
+    if add:
+        action["addLabelIds"] = add
+    if remove:
+        action["removeLabelIds"] = remove
+    if forward_to is not None:
+        action["forwardTo"] = forward_to
+    return criteria, action
+
+
+def parse_web_ui_filters_xml(
+    text: str,
+) -> tuple[list[dict[str, Any]], list[tuple[int, str]]]:
+    """Parse a Gmail web-UI Filters export (Atom-feed XML).
+
+    Returns ``(filters, skipped)``; ``skipped`` is a list of
+    ``(entry_number, reason)`` for entries that could not be imported.
+    Imported filters get ``id`` values ``imported-0001`` ... so they
+    are recognisable as a web-UI snapshot, not live API data.
+    """
+    filters: list[dict[str, Any]] = []
+    skipped: list[tuple[int, str]] = []
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError as exc:
+        raise ValueError(f"not a Gmail filter XML export: {exc}") from exc
+    entries = root.findall(f"{{{_ATOM_NS}}}entry")
+    for entry_no, entry in enumerate(entries, start=1):
+        props: list[tuple[str, str]] = []
+        for prop in entry.findall(f"{{{_APPS_NS}}}property"):
+            name = prop.get("name")
+            value = prop.get("value")
+            if name is not None and value is not None:
+                props.append((name, value))
+        try:
+            criteria, action = _parse_xml_entry(props)
+        except ValueError as exc:
+            skipped.append((entry_no, str(exc)))
+            continue
+        filters.append(
+            {
+                "id": f"imported-{len(filters) + 1:04d}",
+                "criteria": criteria,
+                "action": action,
+            }
+        )
+    return filters, skipped
 
 
 # --- Export to Gmail's web-UI XML format ---------------------------------

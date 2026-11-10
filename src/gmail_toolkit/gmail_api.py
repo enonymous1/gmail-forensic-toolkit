@@ -53,6 +53,7 @@ def execute_with_retry(
     base_delay_seconds: float = 1.0,
     sleep: Callable[[float], None] = time.sleep,
     settings: Settings | None = None,
+    operation: str = "",
 ) -> T:
     """Execute *execute*, retrying transient Gmail failures with backoff.
 
@@ -66,15 +67,24 @@ def execute_with_retry(
     network failure that never produced a response (socket timeout,
     dropped connection, TLS or DNS error, malformed HTTP response).
     A non-retryable HttpError (a 4xx other than 429) is raised at once.
+
+    When *operation* names the Gmail method (for example
+    ``"settings.filters.list"``), each call is logged: success at
+    DEBUG with the elapsed time, and the final failure at WARNING
+    with the attempt count and elapsed time. The log carries the
+    operation and the timing only — never request or response
+    bodies — so it is safe to keep as a review record. Pass
+    ``--log-file`` to write it to a file.
     """
     if settings is not None:
         max_attempts = settings.max_attempts
         base_delay_seconds = settings.retry_base_delay_seconds
     attempt = 0
+    started = time.monotonic()
     while True:
         attempt += 1
         try:
-            return execute()
+            result = execute()
         except _RETRYABLE_EXCEPTIONS as exc:
             if isinstance(exc, HttpError):
                 status = getattr(exc, "resp", None)
@@ -96,7 +106,22 @@ def execute_with_retry(
                 )
                 sleep(jittered)
                 continue
+            if operation:
+                logger.warning(
+                    "API call %s failed after %s attempt(s) in %.2fs: %s",
+                    operation,
+                    attempt,
+                    time.monotonic() - started,
+                    exc,
+                )
             raise
+        if operation:
+            logger.debug(
+                "API call %s succeeded in %.2fs",
+                operation,
+                time.monotonic() - started,
+            )
+        return result
 
 
 def _list_messages(
@@ -119,6 +144,7 @@ def iter_pages(
     max_results: int | None = None,
     page_size: int = _DEFAULT_PAGE_SIZE,
     settings: Settings | None = None,
+    operation: str = "",
 ) -> Iterable[list[Any]]:
     """Yield one page of items at a time, following ``nextPageToken``.
 
@@ -139,7 +165,9 @@ def iter_pages(
             break
         request_size = page_size if remaining is None else min(page_size, remaining)
         response = execute_with_retry(
-            partial(fetch_page, request_size, page_token), settings=settings
+            partial(fetch_page, request_size, page_token),
+            settings=settings,
+            operation=operation,
         )
         items = response.get(items_key, []) or []
         if remaining is not None:
@@ -173,6 +201,7 @@ def list_message_ids(
         max_results=max_results,
         page_size=effective_page_size,
         settings=settings,
+        operation="messages.list",
     ):
         for message in page:
             message_id = message.get("id")
@@ -205,6 +234,7 @@ def get_message(
     return execute_with_retry(
         partial(_get_message, service, message_id, message_format),
         settings=settings,
+        operation="messages.get",
     )
 
 
@@ -236,7 +266,9 @@ def get_message_metadata(
     """Fetch one message's metadata headers, retrying transient failures."""
     headers = list(metadata_headers)
     return execute_with_retry(
-        partial(_get_metadata, service, message_id, headers), settings=settings
+        partial(_get_metadata, service, message_id, headers),
+        settings=settings,
+        operation="messages.getMetadata",
     )
 
 
@@ -259,7 +291,14 @@ def _batch_execute(
         for request in requests:
             try:
                 results.append(
-                    (execute_with_retry(request.execute, settings=settings), None)
+                    (
+                        execute_with_retry(
+                            request.execute,
+                            settings=settings,
+                            operation="messages.get",
+                        ),
+                        None,
+                    )
                 )
             except Exception as exc:  # noqa: BLE001 - reported per request
                 results.append((None, exc))
@@ -273,7 +312,7 @@ def _batch_execute(
     batch = builder()
     for index, request in enumerate(requests):
         batch.add(request, callback=_callback, request_id=str(index))
-    execute_with_retry(batch.execute, settings=settings)
+    execute_with_retry(batch.execute, settings=settings, operation="messages.batchGet")
     return [
         collected.get(
             str(index), (None, RuntimeError("Batch request produced no result"))
@@ -367,7 +406,10 @@ def list_labels(
     """
     labels: list[dict[str, Any]] = []
     for page in iter_pages(
-        partial(_get_label_page, service), "labels", settings=settings
+        partial(_get_label_page, service),
+        "labels",
+        settings=settings,
+        operation="labels.list",
     ):
         labels.extend(page)
     return labels
@@ -391,7 +433,11 @@ def list_filters(
     subject, query, hasAttachment, size, ...) and an ``action``
     object (addLabelIds, removeLabelIds, forwardTo, ...).
     """
-    response = execute_with_retry(partial(_list_filters, service), settings=settings)
+    response = execute_with_retry(
+        partial(_list_filters, service),
+        settings=settings,
+        operation="settings.filters.list",
+    )
     filters = response.get("filter", []) if isinstance(response, dict) else []
     return [entry for entry in filters if isinstance(entry, dict)]
 
@@ -401,7 +447,9 @@ def get_label(
 ) -> dict[str, Any]:
     """Fetch one label's full detail, retrying transient failures."""
     return execute_with_retry(
-        partial(_fetch_label, service, label_id), settings=settings
+        partial(_fetch_label, service, label_id),
+        settings=settings,
+        operation="labels.get",
     )
 
 
@@ -461,7 +509,9 @@ def create_label(
         "messageListVisibility": "show",
     }
     created = execute_with_retry(
-        partial(_create_label, service, body), settings=settings
+        partial(_create_label, service, body),
+        settings=settings,
+        operation="labels.create",
     )
     return str(created["id"])
 
@@ -485,7 +535,11 @@ def delete_label(
     service: GmailService, label_id: str, settings: Settings | None = None
 ) -> None:
     """Delete a label. Its messages keep the mail; they lose the label."""
-    execute_with_retry(partial(_delete_label, service, label_id), settings=settings)
+    execute_with_retry(
+        partial(_delete_label, service, label_id),
+        settings=settings,
+        operation="labels.delete",
+    )
 
 
 def _patch_label(service: GmailService, label_id: str, body: dict[str, Any]) -> Any:
@@ -502,6 +556,7 @@ def patch_label(
     execute_with_retry(
         partial(_patch_label, service, label_id, {"name": name}),
         settings=settings,
+        operation="labels.patch",
     )
 
 
@@ -538,7 +593,9 @@ def modify_messages(
         chunk = ids[start : start + effective_chunk]
         chunk_body = dict(body, ids=chunk)
         execute_with_retry(
-            partial(_batch_modify, service, chunk_body), settings=settings
+            partial(_batch_modify, service, chunk_body),
+            settings=settings,
+            operation="messages.batchModify",
         )
         modified += len(chunk)
     return modified

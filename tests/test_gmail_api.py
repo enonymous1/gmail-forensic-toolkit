@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from types import SimpleNamespace
 
 import pytest
@@ -102,6 +103,61 @@ def test_execute_with_retry_does_not_retry_client_errors():
 
     with pytest.raises(HttpError):
         execute_with_retry(failing, sleep=lambda _seconds: None)
+
+
+def test_execute_with_retry_logs_success_with_operation_and_duration(caplog):
+    """A successful call logs the operation and how long it took."""
+    caplog.set_level(logging.DEBUG, logger="gmail_toolkit.gmail_api")
+    result = execute_with_retry(
+        lambda: "ok", sleep=lambda _seconds: None, operation="settings.filters.list"
+    )
+    assert result == "ok"
+    assert any(
+        "settings.filters.list" in record.getMessage()
+        and "succeeded" in record.getMessage()
+        and record.levelname == "DEBUG"
+        for record in caplog.records
+    )
+
+
+def test_execute_with_retry_logs_final_failure_with_operation(caplog):
+    """A call that fails after retries logs the operation and attempts."""
+    caplog.set_level(logging.DEBUG, logger="gmail_toolkit.gmail_api")
+
+    def failing():
+        raise _http_error(503)
+
+    with pytest.raises(HttpError):
+        execute_with_retry(
+            failing, sleep=lambda _seconds: None, operation="labels.patch"
+        )
+    assert any(
+        "labels.patch" in record.getMessage()
+        and "failed after 3 attempt(s)" in record.getMessage()
+        and record.levelname == "WARNING"
+        for record in caplog.records
+    )
+
+
+def test_execute_with_retry_logs_nothing_without_operation(caplog):
+    """Without an operation label there is no per-call record."""
+    caplog.set_level(logging.DEBUG, logger="gmail_toolkit.gmail_api")
+    assert execute_with_retry(lambda: "ok", sleep=lambda _seconds: None) == "ok"
+    assert caplog.records == []
+
+
+def test_list_filters_logs_operation_name(caplog):
+    """The filters list wrapper logs under its Gmail method name."""
+    caplog.set_level(logging.DEBUG, logger="gmail_toolkit.gmail_api")
+    service = FakeService(filters=[{"id": "f1", "criteria": {}, "action": {}}])
+    from gmail_toolkit.gmail_api import list_filters
+
+    assert list_filters(service) == [{"id": "f1", "criteria": {}, "action": {}}]
+    assert any(
+        "settings.filters.list" in record.getMessage()
+        and "succeeded" in record.getMessage()
+        for record in caplog.records
+    )
 
 
 def test_get_or_create_label_reuses_existing_and_creates_missing():

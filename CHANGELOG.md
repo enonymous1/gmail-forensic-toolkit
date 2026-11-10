@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.45.0 — 2026-11-10
+
+- **Live API call logging + `--log-file`.** Every live Gmail API
+  call is now logged with its method name and duration
+  (`settings.filters.list`, `labels.patch`, `messages.batchModify`,
+  ...): success at DEBUG, the final failure at WARNING with the
+  attempt count and elapsed time. The log carries the operation and
+  the timing only — never request or response bodies. Pass
+  `--log-file <path>` before the subcommand (for example
+  `gmail-toolkit --log-file api.log labels cleanup --renames-only`)
+  to write the record to a file as well as stderr; the file always
+  gets the full DEBUG record, even without `--verbose`, so a live
+  run leaves a reviewable record of what ran, how long each call
+  took, and what failed.
+
 ## 2.44.0 — 2026-11-10
 
 - **`labels cleanup --renames-only` — the rename leg on its own.**

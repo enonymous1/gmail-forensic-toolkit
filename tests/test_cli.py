@@ -24,7 +24,37 @@ def test_cli_help_and_version():
     assert runner.invoke(app, ["scrape", "--help"]).exit_code == 0
     result = runner.invoke(app, ["--version"])
     assert result.exit_code == 0
-    assert "gmail-toolkit 2.44.0" in result.output
+    assert "gmail-toolkit 2.45.0" in result.output
+
+
+def test_log_file_records_api_calls(monkeypatch, tmp_path):
+    """--log-file writes every Gmail API call to a reviewable file."""
+    from gmail_toolkit.cli import filters as filters_module
+
+    monkeypatch.setattr(
+        filters_module,
+        "get_gmail_service",
+        lambda: FakeService(filters=[{"id": "f1", "criteria": {}, "action": {}}]),
+    )
+    log_path = tmp_path / "api.log"
+    output = tmp_path / "filters.json"
+    with monkeypatch.context() as patch:
+        patch.chdir(tmp_path)
+        result = runner.invoke(
+            app,
+            [
+                "--log-file",
+                str(log_path),
+                "filters",
+                "list",
+                "--output",
+                str(output),
+            ],
+        )
+    assert result.exit_code == 0, result.output
+    content = log_path.read_text(encoding="utf-8")
+    assert "settings.filters.list" in content
+    assert "succeeded" in content
 
 
 def test_scrape_writes_sorted_csv(monkeypatch, tmp_path, fake_service):

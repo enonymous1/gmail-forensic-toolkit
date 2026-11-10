@@ -860,7 +860,14 @@ CI itself on the first run after push, not locally.
 
 Run any command with `--verbose` before the subcommand
 (`gmail-toolkit --verbose scrape ...`) to see debug logging, including
-retry warnings and HTML-conversion fallbacks. API calls retry
+retry warnings and HTML-conversion fallbacks. Every live Gmail API
+call is logged with its method name and duration
+(`settings.filters.list`, `labels.patch`, ...), so a run leaves a
+review record of what ran, how long each call took, and what failed.
+Pass `--log-file <path>` before the subcommand
+(`gmail-toolkit --log-file api.log labels cleanup --renames-only`)
+to write that record to a file as well as stderr — the file always
+gets the full DEBUG record, even without `--verbose`. API calls retry
 transient failures with backoff: a 429/5xx, and a network failure
 that never produced a response (socket timeout, dropped connection,
 TLS or DNS error, malformed HTTP response). A non-retryable 4xx is

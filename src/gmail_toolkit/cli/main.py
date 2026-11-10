@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 import typer
 
@@ -48,6 +49,17 @@ def _callback(
         is_eager=True,
         help="Enable debug logging (retry warnings, conversion fallbacks).",
     ),
+    log_file: Path | None = typer.Option(
+        None,
+        "--log-file",
+        is_eager=True,
+        help=(
+            "Write the log to this file as well as stderr, so a live run "
+            "leaves a review record (every Gmail API call, its duration, "
+            "and its outcome). The file always gets DEBUG records, even "
+            "without --verbose; stderr stays at WARNING unless --verbose."
+        ),
+    ),
 ) -> None:
     """Gmail Forensic Toolkit CLI."""
     # Runs before every subcommand (pass it before the subcommand name:
@@ -58,6 +70,20 @@ def _callback(
         format="%(levelname)s %(name)s: %(message)s",
         force=True,
     )
+    if log_file is not None:
+        # The file is the durable review record: it always gets DEBUG,
+        # even when stderr stays at WARNING (no --verbose). The root
+        # logger must be at DEBUG so records reach the file handler;
+        # the stderr handler's own level still gates what prints.
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        file_handler = logging.FileHandler(log_file, mode="a", encoding="utf-8")
+        file_handler.setLevel(logging.DEBUG)
+        file_handler.setFormatter(
+            logging.Formatter("%(levelname)s %(name)s: %(message)s")
+        )
+        root = logging.getLogger()
+        root.setLevel(logging.DEBUG)
+        root.addHandler(file_handler)
 
 
 app.add_typer(scrape_senders.app, name="scrape")

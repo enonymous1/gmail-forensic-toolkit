@@ -64,6 +64,56 @@ Scope: Direct (1:1)
 # No date
 """
 
+# Faceted-filter fixtures: three reports whose brands, senders, dates,
+# and labels overlap in a way that makes cascading visible.
+_REPORT_FACET_A = """---
+Brand: Example
+Sender: Fictional Sender <sender@example.com>
+ToolkitVersion: 2.3.0
+Date: '2026-07-21 10:00:00'
+Timezone: '-0400'
+Subject: 'Receipt from Example'
+MessageID: msg-facet-a
+Type: Receipt
+Scope: Direct (1:1)
+Labels: ['INBOX', 'Receipts']
+---
+
+# Receipt A
+"""
+
+_REPORT_FACET_B = """---
+Brand: Other
+Sender: Another Sender <other@example.com>
+ToolkitVersion: 2.3.0
+Date: '2026-07-20 09:00:00'
+Timezone: '-0400'
+Subject: 'Weekly newsletter'
+MessageID: msg-facet-b
+Type: Newsletter
+Scope: Bulk
+Labels: ['INBOX', 'News']
+---
+
+# Newsletter B
+"""
+
+_REPORT_FACET_C = """---
+Brand: Example
+Sender: Fictional Sender <sender@example.com>
+ToolkitVersion: 2.3.0
+Date: '2026-07-20 11:00:00'
+Timezone: '-0400'
+Subject: 'Second receipt'
+MessageID: msg-facet-c
+Type: Receipt
+Scope: Direct (1:1)
+Labels: ['Receipts']
+---
+
+# Receipt C
+"""
+
 
 @pytest.fixture
 def exports_dir(tmp_path: Path) -> Path:
@@ -280,6 +330,135 @@ def test_home_links_dates(exports_dir: Path) -> None:
     assert b'href="/dates"' in response.data
     assert b"2 day(s)" in response.data
     assert b"2026-07-20 to 2026-07-21" in response.data
+
+
+def _faceted_exports(tmp_path: Path) -> Path:
+    """Three reports whose dimensions overlap so cascading is visible."""
+    root = tmp_path / "exports"
+    a_dir = root / "Example" / "sender_at_example_com"
+    a_dir.mkdir(parents=True)
+    (a_dir / "2026-07-21_1000_ReceiptA.md").write_text(
+        _REPORT_FACET_A, encoding="utf-8"
+    )
+    (a_dir / "2026-07-20_1100_ReceiptC.md").write_text(
+        _REPORT_FACET_C, encoding="utf-8"
+    )
+    b_dir = root / "Other" / "other_at_example_com"
+    b_dir.mkdir(parents=True)
+    (b_dir / "2026-07-20_0900_NewsletterB.md").write_text(
+        _REPORT_FACET_B, encoding="utf-8"
+    )
+    return root
+
+
+def _select_options(html: str, name: str) -> list[str]:
+    """Unescaped option values of the ``<select name=...>`` in *html*."""
+    import html as html_lib
+    import re
+
+    match = re.search(rf'<select name="{name}">(.*?)</select>', html, re.S)
+    assert match, f"no {name} select"
+    return [
+        html_lib.unescape(value)
+        for value in re.findall(r'<option value="([^"]*)"', match.group(1))
+    ]
+
+
+def test_reports_label_filter(tmp_path: Path) -> None:
+    root = _faceted_exports(tmp_path)
+    client = create_app(root).test_client()
+    response = client.get("/reports", query_string={"label": "Receipts"})
+    assert response.status_code == 200
+    assert b"Receipt from Example" in response.data
+    assert b"Second receipt" in response.data
+    assert b"Weekly newsletter" not in response.data
+    assert b"2 report(s)" in response.data
+    assert b"with label Receipts" in response.data
+    response = client.get("/reports", query_string={"label": "News"})
+    assert b"Weekly newsletter" in response.data
+    assert b"Receipt from Example" not in response.data
+    assert b"1 report(s)" in response.data
+
+
+def test_reports_label_filter_from_index(tmp_path: Path) -> None:
+    from gmail_toolkit import index_db
+
+    root = _faceted_exports(tmp_path)
+    index_db.build_index(root)
+    client = create_app(root).test_client()
+    response = client.get("/reports", query_string={"label": "Receipts"})
+    assert response.status_code == 200
+    assert b"Receipt from Example" in response.data
+    assert b"Second receipt" in response.data
+    assert b"Weekly newsletter" not in response.data
+    assert b"2 report(s)" in response.data
+    # An exact label, not a substring: "Receipt" alone matches nothing.
+    response = client.get("/reports", query_string={"label": "Receipt"})
+    assert b"No reports match" in response.data
+    assert b"0 report(s)" in response.data
+
+
+def test_reports_dropdowns_cascade(tmp_path: Path) -> None:
+    root = _faceted_exports(tmp_path)
+    client = create_app(root).test_client()
+    html = client.get("/reports").get_data(as_text=True)
+    assert _select_options(html, "brand") == ["", "Example", "Other"]
+    assert _select_options(html, "sender") == [
+        "",
+        "Another Sender <other@example.com>",
+        "Fictional Sender <sender@example.com>",
+    ]
+    assert _select_options(html, "date") == ["", "2026-07-21", "2026-07-20"]
+    assert _select_options(html, "label") == ["", "INBOX", "News", "Receipts"]
+    # Picking a brand narrows the other dropdowns to that brand's values.
+    html = client.get("/reports", query_string={"brand": "Example"}).get_data(
+        as_text=True
+    )
+    assert _select_options(html, "sender") == [
+        "",
+        "Fictional Sender <sender@example.com>",
+    ]
+    assert _select_options(html, "date") == ["", "2026-07-21", "2026-07-20"]
+    assert _select_options(html, "label") == ["", "INBOX", "Receipts"]
+    # Picking a label narrows everything to that label's reports.
+    html = client.get("/reports", query_string={"label": "News"}).get_data(as_text=True)
+    assert _select_options(html, "brand") == ["", "Other"]
+    assert _select_options(html, "sender") == [
+        "",
+        "Another Sender <other@example.com>",
+    ]
+    assert _select_options(html, "date") == ["", "2026-07-20"]
+    # The brand dropdown keeps the picked brand selected.
+    assert 'value="Example" selected' in client.get(
+        "/reports", query_string={"brand": "Example"}
+    ).get_data(as_text=True)
+
+
+def test_reports_dropdowns_cascade_from_index(tmp_path: Path) -> None:
+    from gmail_toolkit import index_db
+
+    root = _faceted_exports(tmp_path)
+    index_db.build_index(root)
+    client = create_app(root).test_client()
+    html = client.get("/reports", query_string={"brand": "Example"}).get_data(
+        as_text=True
+    )
+    assert _select_options(html, "sender") == [
+        "",
+        "Fictional Sender <sender@example.com>",
+    ]
+    assert _select_options(html, "label") == ["", "INBOX", "Receipts"]
+    html = client.get("/reports", query_string={"label": "News"}).get_data(as_text=True)
+    assert _select_options(html, "brand") == ["", "Other"]
+    assert _select_options(html, "date") == ["", "2026-07-20"]
+    # The label filter survives sorting and paging links.
+    assert "label=News" in html
+    response = client.get(
+        "/reports",
+        query_string={"label": "News", "sort": "sender_asc"},
+    )
+    assert response.status_code == 200
+    assert b"Weekly newsletter" in response.data
 
 
 def test_viewer_has_dark_mode_toggle(exports_dir: Path) -> None:

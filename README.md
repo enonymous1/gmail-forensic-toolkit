@@ -263,6 +263,11 @@ gmail-toolkit calendar events --all
 # newest first (undated reports last); each row links to that day's
 # reports (?date=YYYY-MM-DD, a UTC day from the message instant).
 # The per-day aggregation is the data a timeline view would build on.
+# The reports page has four filter dropdowns — brand, sender, date,
+# label — and they cascade: each one lists only the values that are
+# still selectable given the other active filters, so picking a brand
+# narrows the dates, senders, and labels to that brand's. The label
+# filter matches one exact Gmail label per message (?label=).
 # Click a column header to sort: on /reports the sort runs
 # server-side across the whole index (date, brand, sender, subject,
 # type, scope; the arrow shows the direction, the pager keeps it),

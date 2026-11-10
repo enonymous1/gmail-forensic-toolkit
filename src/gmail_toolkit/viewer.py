@@ -131,11 +131,18 @@ def _day_expression(has_epoch: bool) -> str:
     the wall-clock date string (``'Unknown'`` when there is no date).
     One expression serves both the dates aggregation and the date
     filter, so a day clicked on /dates and the same day filtered on
-    /reports always mean the same set of reports.
+    /reports always mean the same set of reports. Columns are
+    qualified with ``messages.``: the label facet joins
+    ``json_each``, which also produces a ``type`` column.
     """
     if has_epoch:
-        return "COALESCE(date(date_utc, 'unixepoch'), 'Undated')"
-    return "COALESCE(NULLIF(substr(date, 1, 10), 'Unknown'), 'Undated')"
+        return "COALESCE(date(messages.date_utc, 'unixepoch'), 'Undated')"
+    return "COALESCE(NULLIF(substr(messages.date, 1, 10), 'Unknown'), 'Undated')"
+
+
+def _and_where(where: str, condition: str) -> str:
+    """Append a condition to a WHERE clause (``''`` or ``' WHERE ...'``)."""
+    return f"{where} AND {condition}" if where else f" WHERE {condition}"
 
 
 def _index_where(
@@ -143,30 +150,41 @@ def _index_where(
     query: str = "",
     sender: str = "",
     date: str = "",
+    label: str = "",
     *,
     has_epoch: bool = True,
+    exclude: str = "",
 ) -> tuple[str, list[Any]]:
-    """The WHERE clause (and params) the brand/sender/date/search filters share.
+    """The WHERE clause (and params) the filters share.
 
-    The date filter is a UTC day (``YYYY-MM-DD``) from the epoch when
-    the index has it, else the wall-clock date string; ``Undated``
-    matches reports with no parseable date.
+    ``exclude`` names one dimension to leave out, so a facet's options
+    are computed from the other active filters (cascading). The date
+    filter is a UTC day (``YYYY-MM-DD``) from the epoch when the index
+    has it, else the wall-clock date string; ``Undated`` matches
+    reports with no parseable date. The label filter matches one exact
+    label inside the JSON list column: the LIKE pattern carries the
+    quotes, so ``"evil.com"`` matches and ``"not-evil.com"`` does not
+    (mirrors ``index_db._json_value_condition``).
     """
     conditions: list[str] = []
     params: list[Any] = []
-    if brand:
-        conditions.append("brand = ?")
+    if brand and exclude != "brand":
+        conditions.append("messages.brand = ?")
         params.append(brand)
-    if sender:
-        conditions.append("sender = ?")
+    if sender and exclude != "sender":
+        conditions.append("messages.sender = ?")
         params.append(sender)
-    if date:
+    if date and exclude != "date":
         conditions.append(f"{_day_expression(has_epoch)} = ?")
         params.append(date)
+    if label and exclude != "label":
+        conditions.append("messages.labels LIKE ? ESCAPE '\\'")
+        params.append(f'%"{_escape_like(label)}"%')
     if query:
         conditions.append(
-            "(LOWER(sender) || ' ' || LOWER(subject) || ' ' || LOWER(brand)"
-            " || ' ' || LOWER(type)) LIKE ? ESCAPE '\\'"
+            "(LOWER(messages.sender) || ' ' || LOWER(messages.subject)"
+            " || ' ' || LOWER(messages.brand)"
+            " || ' ' || LOWER(messages.type)) LIKE ? ESCAPE '\\'"
         )
         params.append(f"%{_escape_like(query.lower())}%")
     where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
@@ -180,23 +198,14 @@ def _index_total(
     query: str = "",
     sender: str = "",
     date: str = "",
+    label: str = "",
     has_epoch: bool = True,
 ) -> int:
     """How many reports the filters match, for pagination."""
-    where, params = _index_where(brand, query, sender, date, has_epoch=has_epoch)
+    where, params = _index_where(brand, query, sender, date, label, has_epoch=has_epoch)
     return connection.execute(
         f"SELECT COUNT(*) FROM messages{where}", params
     ).fetchone()[0]
-
-
-def _index_brands(connection: sqlite3.Connection) -> list[str]:
-    """Every non-empty brand, for the filter dropdown."""
-    return [
-        row[0]
-        for row in connection.execute(
-            "SELECT DISTINCT brand FROM messages WHERE brand != '' ORDER BY brand"
-        )
-    ]
 
 
 def _index_brand_counts(connection: sqlite3.Connection) -> list[tuple[str, int]]:
@@ -288,6 +297,50 @@ def _date_range(rows: list[tuple[str, int]]) -> str:
     return f"{dated[-1]} to {dated[0]}"
 
 
+def _index_facet_values(
+    connection: sqlite3.Connection,
+    has_epoch: bool,
+    dimension: str,
+    *,
+    brand: str = "",
+    query: str = "",
+    sender: str = "",
+    date: str = "",
+    label: str = "",
+) -> list[str]:
+    """Distinct values of one dimension, given the other active filters.
+
+    The dimension's own filter is excluded, so its dropdown lists what
+    is still selectable (cascading). Dates are newest first with
+    Undated last; the rest sort alphabetically.
+    """
+    where, params = _index_where(
+        brand, query, sender, date, label, has_epoch=has_epoch, exclude=dimension
+    )
+    if dimension == "brand":
+        where = _and_where(where, "brand != ''")
+        sql = f"SELECT DISTINCT brand FROM messages{where} ORDER BY brand"
+    elif dimension == "sender":
+        where = _and_where(where, "sender != ''")
+        sql = f"SELECT DISTINCT sender FROM messages{where} ORDER BY sender"
+    elif dimension == "date":
+        day = _day_expression(has_epoch)
+        sql = (
+            f"SELECT {day} AS report_day FROM messages{where}"
+            " GROUP BY report_day ORDER BY report_day = 'Undated',"
+            " report_day DESC"
+        )
+    elif dimension == "label":
+        where = _and_where(where, "json_valid(messages.labels)")
+        sql = (
+            "SELECT value FROM messages, json_each(messages.labels)"
+            f"{where} GROUP BY value ORDER BY value"
+        )
+    else:
+        raise ValueError(f"unknown facet dimension: {dimension}")
+    return [str(row[0]) for row in connection.execute(sql, params)]
+
+
 _REPORT_SORT_COLUMNS = ("date", "brand", "sender", "subject", "type", "scope")
 
 
@@ -351,6 +404,7 @@ def _index_page(
     query: str = "",
     sender: str = "",
     date: str = "",
+    label: str = "",
     page: int = 1,
     sort_column: str = "date",
     sort_direction: str = "desc",
@@ -365,7 +419,7 @@ def _index_page(
     runs. SQLite LIKE is ASCII case-insensitive, so a non-ASCII case
     difference can miss here where the file scan would match.
     """
-    where, params = _index_where(brand, query, sender, date, has_epoch=has_epoch)
+    where, params = _index_where(brand, query, sender, date, label, has_epoch=has_epoch)
     order = _report_order(sort_column, sort_direction, has_epoch)
     offset = (page - 1) * PAGE_SIZE
     rows = connection.execute(
@@ -403,6 +457,14 @@ def _list_reports(root: Path) -> list[dict[str, Any]]:
         return reports
     for path in iter_report_paths(root):
         frontmatter, _body = _parse_frontmatter(path.read_text(encoding="utf-8"))
+        raw_labels = frontmatter.get("Labels", [])
+        labels = (
+            [str(item) for item in raw_labels]
+            if isinstance(raw_labels, list)
+            else [str(raw_labels)]
+            if raw_labels
+            else []
+        )
         reports.append(
             {
                 "rel": path.relative_to(root).as_posix(),
@@ -412,6 +474,7 @@ def _list_reports(root: Path) -> list[dict[str, Any]]:
                 "date": str(frontmatter.get("Date", "Unknown")),
                 "type": str(frontmatter.get("Type", "")),
                 "scope": str(frontmatter.get("Scope", "")),
+                "labels": labels,
             }
         )
     # Newest first; reports with no known date go last, never first.
@@ -422,6 +485,81 @@ def _list_reports(root: Path) -> list[dict[str, Any]]:
     )
     unknown = [r for r in reports if r["date"] == "Unknown"]
     return known + unknown
+
+
+def _filter_reports(
+    reports: list[dict[str, Any]],
+    *,
+    brand: str = "",
+    query: str = "",
+    sender: str = "",
+    date: str = "",
+    label: str = "",
+    exclude: str = "",
+) -> list[dict[str, Any]]:
+    """Reports matching every active filter except the excluded dimension.
+
+    The file-scan mirror of :func:`_index_where` with ``exclude``: a
+    facet's options come from the other active filters (cascading).
+    """
+    out = reports
+    if brand and exclude != "brand":
+        out = [r for r in out if r["brand"] == brand]
+    if sender and exclude != "sender":
+        out = [r for r in out if r["sender"] == sender]
+    if date and exclude != "date":
+        if date == "Undated":
+            out = [r for r in out if r["date"] == "Unknown"]
+        else:
+            out = [r for r in out if r["date"][:10] == date]
+    if label and exclude != "label":
+        out = [r for r in out if label in r["labels"]]
+    if query:
+        lowered = query.lower()
+        out = [
+            r
+            for r in out
+            if lowered
+            in " ".join([r["sender"], r["subject"], r["brand"], r["type"]]).lower()
+        ]
+    return out
+
+
+def _scan_facet_values(
+    reports: list[dict[str, Any]],
+    dimension: str,
+    *,
+    brand: str = "",
+    query: str = "",
+    sender: str = "",
+    date: str = "",
+    label: str = "",
+) -> list[str]:
+    """Distinct values of one dimension, given the other active filters.
+
+    The file-scan mirror of :func:`_index_facet_values`. Dates are
+    newest first with Undated last; the rest sort alphabetically.
+    """
+    subset = _filter_reports(
+        reports,
+        brand=brand,
+        query=query,
+        sender=sender,
+        date=date,
+        label=label,
+        exclude=dimension,
+    )
+    if dimension == "brand":
+        return sorted({r["brand"] for r in subset if r["brand"]})
+    if dimension == "sender":
+        return sorted({r["sender"] for r in subset if r["sender"]})
+    if dimension == "date":
+        days = {r["date"][:10] if r["date"] != "Unknown" else "Undated" for r in subset}
+        dated = sorted((d for d in days if d != "Undated"), reverse=True)
+        return dated + (["Undated"] if "Undated" in days else [])
+    if dimension == "label":
+        return sorted({lab for r in subset for lab in r["labels"] if lab})
+    raise ValueError(f"unknown facet dimension: {dimension}")
 
 
 def _read_labels(root: Path) -> tuple[list[dict[str, Any]], str | None]:
@@ -551,6 +689,7 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
         brand = request.args.get("brand", "").strip()
         sender = request.args.get("sender", "").strip()
         date = request.args.get("date", "").strip()
+        label = request.args.get("label", "").strip()
         page = _page_number(request.args.get("page", "1"))
         sort_column, sort_direction = _resolve_report_sort(
             request.args.get("sort", "date_desc")
@@ -567,9 +706,30 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
                     query=query,
                     sender=sender,
                     date=date,
+                    label=label,
                     has_epoch=has_epoch,
                 )
-                brands = _index_brands(connection)
+                # Each dropdown lists what is still selectable given
+                # the other active filters (cascading).
+                facet_kwargs = {
+                    "brand": brand,
+                    "query": query,
+                    "sender": sender,
+                    "date": date,
+                    "label": label,
+                }
+                brands = _index_facet_values(
+                    connection, has_epoch, "brand", **facet_kwargs
+                )
+                senders = _index_facet_values(
+                    connection, has_epoch, "sender", **facet_kwargs
+                )
+                dates = _index_facet_values(
+                    connection, has_epoch, "date", **facet_kwargs
+                )
+                labels = _index_facet_values(
+                    connection, has_epoch, "label", **facet_kwargs
+                )
                 brand_counts = _index_brand_counts(connection)
                 grand_total = connection.execute(
                     "SELECT COUNT(*) FROM messages"
@@ -583,6 +743,7 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
                     query=query,
                     sender=sender,
                     date=date,
+                    label=label,
                     page=page,
                     sort_column=sort_column,
                     sort_direction=sort_direction,
@@ -590,31 +751,23 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
             finally:
                 connection.close()
         else:
-            found = _list_reports(root)
-            brands = sorted({r["brand"] for r in found if r["brand"]})
+            all_reports = _list_reports(root)
             brand_counts = sorted(
-                Counter(r["brand"] for r in found if r["brand"]).items()
+                Counter(r["brand"] for r in all_reports if r["brand"]).items()
             )
-            grand_total = len(found)
-            if brand:
-                found = [r for r in found if r["brand"] == brand]
-            if sender:
-                found = [r for r in found if r["sender"] == sender]
-            if date:
-                if date == "Undated":
-                    found = [r for r in found if r["date"] == "Unknown"]
-                else:
-                    found = [r for r in found if r["date"][:10] == date]
-            if query:
-                lowered = query.lower()
-                found = [
-                    r
-                    for r in found
-                    if lowered
-                    in " ".join(
-                        [r["sender"], r["subject"], r["brand"], r["type"]]
-                    ).lower()
-                ]
+            grand_total = len(all_reports)
+            facet_kwargs = {
+                "brand": brand,
+                "query": query,
+                "sender": sender,
+                "date": date,
+                "label": label,
+            }
+            brands = _scan_facet_values(all_reports, "brand", **facet_kwargs)
+            senders = _scan_facet_values(all_reports, "sender", **facet_kwargs)
+            dates = _scan_facet_values(all_reports, "date", **facet_kwargs)
+            labels = _scan_facet_values(all_reports, "label", **facet_kwargs)
+            found = _filter_reports(all_reports, **facet_kwargs)
             found = _sort_reports(found, sort_column, sort_direction)
             total = len(found)
             total_pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
@@ -625,12 +778,16 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
             exports_dir=str(root),
             reports=found,
             brands=brands,
+            senders=senders,
+            dates=dates,
+            labels=labels,
             brand_counts=brand_counts,
             grand_total=grand_total,
             query=query,
             brand=brand,
             sender=sender,
             date=date,
+            label=label,
             page=page,
             total_pages=total_pages,
             total=total,

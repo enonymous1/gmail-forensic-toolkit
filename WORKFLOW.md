@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.33.0. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.34.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -133,7 +133,12 @@ dates page (`/dates`) lists every day with its report count, newest
 first (undated reports last); each row links to that day's reports
 (`?date=YYYY-MM-DD`, a UTC day from the message instant), and the
 home page shows the day count and date range. The per-day
-aggregation is the data a timeline view would build on.
+aggregation is the data a timeline view would build on. The reports
+page has four filter dropdowns — brand, sender, date, label — and
+they cascade: each one lists only the values still selectable given
+the other active filters, so picking a brand narrows the dates,
+senders, and labels to that brand's. The label filter matches one
+exact Gmail label per message (`?label=`).
 Click a column header to sort: on `/reports` the sort runs
 server-side across the whole index (date, brand, sender, subject,
 type, scope; the arrow shows the direction, and the pager and the

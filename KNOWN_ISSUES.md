@@ -24,6 +24,13 @@ entry holds what is known and what to do about it.
   `ListFiltersResponse` schema in Google's discovery document has
   only a `filter` array, no `nextPageToken` — so the toolkit is not
   missing pages; the API itself returns the partial set.
+  **Confirmed live 2026-11-10** by
+  `diagnostics/diag4_gmail_filters_pagination.py` (2.42.1): HTTP 200
+  in 33.17s, 360 filters on the single page, no nextPageToken —
+  verdict "the API does NOT paginate for this account". The count
+  itself varies between runs (346, then 360), while the web UI
+  export holds 999, so the API returns a different partial subset
+  each time rather than a fixed first page.
 - **Impact:** the viewer Filters page shows only the 346 the API
   returns, not the full 999. The web UI export is the complete,
   authoritative filter list.
@@ -32,9 +39,6 @@ entry holds what is known and what to do about it.
   `exports/filters/filters.json`, so the viewer shows all 999. Run
   it after each web UI export to keep the viewer current; a later
   `filters list` overwrites it with the API's (partial) list.
-- **Next step:** `diagnostics/diag4_gmail_filters_pagination.py`
-  tests the pagination question live on the account — run it from
-  the project venv and compare its verdict with the web UI export.
   There is no alternative API that lists the missing filters.
 
 ## Live operations not yet exercised

@@ -505,48 +505,6 @@ def patch_label(
     )
 
 
-def _list_messages_by_label(
-    service: GmailService,
-    label_id: str,
-    request_size: int,
-    page_token: str | None,
-) -> Any:
-    return (
-        service.users()
-        .messages()
-        .list(
-            userId="me",
-            labelIds=[label_id],
-            maxResults=request_size,
-            pageToken=page_token,
-        )
-        .execute()
-    )
-
-
-def list_message_ids_by_label(
-    service: GmailService,
-    label_id: str,
-    max_results: int | None = None,
-    settings: Settings | None = None,
-) -> list[str]:
-    """Return message IDs carrying *label_id*, following every page."""
-    if max_results is not None and max_results <= 0:
-        return []
-    message_ids: list[str] = []
-    for page in iter_pages(
-        partial(_list_messages_by_label, service, label_id),
-        "messages",
-        max_results=max_results,
-        settings=settings,
-    ):
-        for message in page:
-            message_id = message.get("id")
-            if message_id:
-                message_ids.append(message_id)
-    return message_ids
-
-
 def _batch_modify(service: GmailService, chunk_body: dict[str, Any]) -> Any:
     return (
         service.users().messages().batchModify(userId="me", body=chunk_body).execute()

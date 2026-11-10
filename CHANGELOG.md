@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.43.1 — 2026-11-10
+
+- **`labels cleanup` is labels-only.** The `--move-messages`
+  option from 2.43.0 is removed: a label module deals with labels.
+  Moving messages between labels is a separate messages module
+  (planned, not yet built). The dry run still reports the message
+  impact — 213,763 messages under the deleted labels keep the mail
+  but lose the brand filing — and names the messages module as the
+  place that will re-file them. The `list_message_ids_by_label`
+  helper added for the move is removed with it (the messages
+  module will bring it back). No behaviour change to the label
+  operations themselves (831 renames, 2,673 deletes, 554 creates,
+  4,058 calls).
+- **diag4 verdict confirmed (KNOWN_ISSUES.md):** the fixed diag4
+  (2.42.1) ran live 2026-11-10 — HTTP 200 in 33.17s, 360 filters
+  on the single page, no nextPageToken — verdict "the API does NOT
+  paginate for this account". The API's count varies between runs
+  (346, then 360) against the web UI's 999, so it returns a
+  different partial subset each time, not a fixed first page.
+
 ## 2.43.0 — 2026-11-10
 
 - **`labels cleanup` — the one-label-per-brand cleanup, with a
@@ -19,10 +39,12 @@
   Without `--move-messages` the plan is 4,058 calls and the 213,763
   messages under the deleted labels keep the mail but lose the
   brand filing; with it, those messages are moved to their brand
-  label first (+5,691 calls, 9,749 total). The move is per-label
-  (one `messages.list` per label, 500/page; one `batchModify` per
-  label, 1,000 each), so the counts are exact, not one chunk over
-  the total. Apply order: create/rename the brand labels first,
+  label first (+5,691 calls, 9,749 total). (The `--move-messages`
+  option was removed in 2.43.1 — a label module deals with labels;
+  moving messages is the messages module's job.) The move is
+  per-label (one `messages.list` per label, 500/page; one
+  `batchModify` per label, 1,000 each), so the counts are exact, not
+  one chunk over the total. Apply order: create/rename the brand labels first,
   then move messages, then delete the old labels. A label named in
   the plan but absent live is skipped, not fatal. Re-point the
   filters to the brand labels first, or new mail re-creates the

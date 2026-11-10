@@ -56,9 +56,10 @@ What it does, in one line each:
   more than more workers past them). To move to one label per brand,
   `labels cleanup --dry-run` prints the plan from the
   brand-label-review CSVs (renames, deletes, creates, and the message
-  impact) without any API call; `labels cleanup` applies it, and
-  `--move-messages` also moves each deleted label's messages to their
-  brand label. Re-point the filters to the brand labels first, or new
+  impact) without any API call; `labels cleanup` applies it. It
+  deals only with labels: the messages under a deleted label keep
+  the mail but lose the brand filing, and re-filing them is the
+  messages module's job. Re-point the filters to the brand labels first, or new
   mail re-creates the per-sender label.
 - **Filters** — export the Gmail filter list. `filters list` writes the
   live response to `exports/filters/filters.json`; each entry carries a

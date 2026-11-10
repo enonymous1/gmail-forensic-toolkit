@@ -6,6 +6,33 @@ lost between sessions. When an issue is fixed, remove its entry here
 (the fix itself is recorded in `CHANGELOG.md`); while it is open, the
 entry holds what is known and what to do about it.
 
+## Gmail API filters list returns only a subset of the account's filters
+
+- **Status:** Open — server-side, no toolkit workaround.
+- **Observed:** 2026-11-10.
+- **Symptom:** `gmail-toolkit filters list` succeeds (the 503 cleared
+  once the filter count dropped below 1,000) but writes only **346**
+  filters to `exports/filters/filters.json`, while a web UI export
+  (`mailFilters.xml`) taken immediately after shows **999** filters.
+  Every one of the 346 is in the web UI set, so the API is returning
+  a subset: **653 filters exist in Gmail but are not listed by the
+  API**. The omitted filters are ordinary filters (they apply
+  existing brand/category labels — only 4 of the 610 checked name a
+  label absent from the labels inventory), so it is not a deleted
+  label causing the omission.
+- **Why it is not a toolkit bug:** the API does not paginate — the
+  `ListFiltersResponse` schema in Google's discovery document has
+  only a `filter` array, no `nextPageToken` — so the toolkit is not
+  missing pages; the API itself returns the partial set.
+- **Impact:** the viewer Filters page shows only the 346 the API
+  returns, not the full 999. The web UI export is the complete,
+  authoritative filter list.
+- **Next step:** an XML-import path (read `mailFilters.xml` into
+  `exports/filters/filters.json`) would make the viewer show the
+  full set; `filters import` (2.37.0) currently reads only a
+  Markdown snapshot. There is no alternative API that lists the
+  missing filters.
+
 ## Live operations not yet exercised
 
 Not defects — steps that have never been run against a live account,

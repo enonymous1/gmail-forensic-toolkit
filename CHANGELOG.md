@@ -2,16 +2,25 @@
 
 ## Resolved — 2026-11-10 (no code change)
 
-- **Gmail filters 503 cleared.** `gmail-toolkit filters list` works
-  again: after the filter count was brought under 1,000 (from 1,390
-  down to 346 live), the `users.settings.filters.list` endpoint
-  answered normally and wrote `exports/filters/filters.json` with
-  346 filters. The 503 was server-side for this account and
-  persisted across a malformed-filter deletion and several retries
-  at 1,390 filters; getting the count under Gmail's 1,000-filter
-  limit is what cleared it. The `filters import` workaround (2.37.0)
-  is no longer needed for this account, and the viewer Filters page
-  now shows live data.
+- **Gmail filters 503 cleared — but the API list is incomplete.**
+  `gmail-toolkit filters list` works again (no more 503): after the
+  filter count was brought under 1,000 (from 1,390 down to 999 per
+  the web UI), the `users.settings.filters.list` endpoint answered
+  normally and wrote `exports/filters/filters.json` with 346
+  filters. However, a fresh web UI export (`mailFilters.xml`) taken
+  right after shows **999 filters** — and every one of the 346 the
+  API returned is in that export, so the API is returning only a
+  subset: **653 filters exist in Gmail but are not listed by the
+  API**. The API does not paginate (`ListFiltersResponse` has no
+  `nextPageToken` in Google's discovery document), so the toolkit
+  is not missing pages; the API itself returns the partial set.
+  The 503 was server-side for this account and persisted at 1,390
+  filters; getting the count under Gmail's 1,000-filter limit is
+  what cleared the 503. The web UI export remains the complete,
+  authoritative filter list. The `filters import` workaround
+  (2.37.0) reads a Markdown snapshot, not the XML export; an
+  XML-import path is the open fix if the viewer should show all
+  999.
 
 ## 2.41.0 — 2026-11-10
 

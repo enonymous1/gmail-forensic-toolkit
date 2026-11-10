@@ -1,5 +1,18 @@
 # Changelog
 
+## Resolved — 2026-11-10 (no code change)
+
+- **Gmail filters 503 cleared.** `gmail-toolkit filters list` works
+  again: after the filter count was brought under 1,000 (from 1,390
+  down to 346 live), the `users.settings.filters.list` endpoint
+  answered normally and wrote `exports/filters/filters.json` with
+  346 filters. The 503 was server-side for this account and
+  persisted across a malformed-filter deletion and several retries
+  at 1,390 filters; getting the count under Gmail's 1,000-filter
+  limit is what cleared it. The `filters import` workaround (2.37.0)
+  is no longer needed for this account, and the viewer Filters page
+  now shows live data.
+
 ## 2.41.0 — 2026-11-10
 
 ### Added

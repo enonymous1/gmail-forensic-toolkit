@@ -14,8 +14,13 @@ entry holds what is known and what to do about it.
   the viewer Filters page stays empty. The
   `users.settings.filters.list` endpoint takes ~65 seconds to answer
   and then returns HTTP 503 "The service is currently unavailable"
-  (`backendError`). The failure is persistent: four attempts across
-  two sessions ~30 minutes apart all returned 503.
+  (`backendError`). The failure is persistent: it survived deleting
+  a broken/malformed filter in the Gmail web UI and re-running
+  `filters list` (2026-11-09 ~20:23, all three attempts 503), so the
+  bad filter was not the cause. The Gmail web UI Filters page itself
+  works (the filter was deleted there), so the filters data is
+  readable — the failure is specific to the API endpoint for this
+  account.
 - **What the toolkit does:** since 2.32.1 the service timeout is
   120s (`Settings.http_timeout_seconds`), so the call waits long
   enough for the server's answer and surfaces the real 503 (which
@@ -29,11 +34,9 @@ entry holds what is known and what to do about it.
   itself fails for this account.
 - **Impact:** `exports/filters/filters.json` cannot be written, and
   the viewer Filters page has nothing to show.
-- **Next step:** check Gmail → Settings → See all settings → Filters
-  and Blocked Addresses in the browser — if that page also fails, it
-  is definitively server-side for the account. Otherwise retry
-  `filters list` later; a 503 is Google's "try again later" and may
-  clear on its own. There is no alternative API that lists filters.
+- **Next step:** retry `filters list` later; a 503 is Google's "try
+  again later" and may clear on its own. There is no alternative API
+  that lists filters.
 - **Diagnosis:** the scripts in `diagnostics/` isolated it layer by
   layer (transport, then auth, then the endpoint) — see
   `diagnostics/README.md` for the sequence and the results.

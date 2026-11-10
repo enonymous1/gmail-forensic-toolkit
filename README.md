@@ -53,7 +53,13 @@ What it does, in one line each:
   left mangled, never corrupted). `--workers N` repairs in N worker
   processes (default 1 = sequential; measured ~1.3× at 4 workers on
   a 1.5-CPU box — the file writes are the floor, so more cores help
-  more than more workers past them).
+  more than more workers past them). To move to one label per brand,
+  `labels cleanup --dry-run` prints the plan from the
+  brand-label-review CSVs (renames, deletes, creates, and the message
+  impact) without any API call; `labels cleanup` applies it, and
+  `--move-messages` also moves each deleted label's messages to their
+  brand label. Re-point the filters to the brand labels first, or new
+  mail re-creates the per-sender label.
 - **Filters** — export the Gmail filter list. `filters list` writes the
   live response to `exports/filters/filters.json`; each entry carries a
   `criteria` object (from, to, subject, query, ...) and an `action`

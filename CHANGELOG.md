@@ -1,5 +1,34 @@
 # Changelog
 
+## 2.43.0 — 2026-11-10
+
+- **`labels cleanup` — the one-label-per-brand cleanup, with a
+  dry run.** Reads the brand-label-review CSVs
+  (`labels-to-remove.csv`, `labels-to-create.csv`) and computes the
+  plan: renames (a brand with exactly one label to remove and no
+  brand label yet is renamed to the brand name with one PATCH —
+  831 of the 1,385 brands, preserving 41,103 messages), deletes
+  (the remaining per-sender and sub-labels), and creates (brand
+  labels for brands with more than one label to remove). Brands that
+  already have a brand label (the 206 keep set) resolve to that
+  existing label, so their deleted labels' messages move to it —
+  118 such brands carry 47,996 messages, and without this the plan
+  would have counted them as movable but the apply would have
+  skipped them. `labels
+  cleanup --dry-run` prints the plan and makes no API call.
+  Without `--move-messages` the plan is 4,058 calls and the 213,763
+  messages under the deleted labels keep the mail but lose the
+  brand filing; with it, those messages are moved to their brand
+  label first (+5,691 calls, 9,749 total). The move is per-label
+  (one `messages.list` per label, 500/page; one `batchModify` per
+  label, 1,000 each), so the counts are exact, not one chunk over
+  the total. Apply order: create/rename the brand labels first,
+  then move messages, then delete the old labels. A label named in
+  the plan but absent live is skipped, not fatal. Re-point the
+  filters to the brand labels first, or new mail re-creates the
+  per-sender label. New `gmail_api` helpers: `delete_label`,
+  `patch_label` (rename), `list_message_ids_by_label`.
+
 ## 2.42.1 — 2026-11-10
 
 - **diag4 verdict fix.** `diag4_gmail_filters_pagination.py` gave a

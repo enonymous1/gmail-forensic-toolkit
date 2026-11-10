@@ -477,6 +477,76 @@ def get_or_create_label(
     return create_label(service, label_name, settings=settings)
 
 
+def _delete_label(service: GmailService, label_id: str) -> Any:
+    return service.users().labels().delete(userId="me", id=label_id).execute()
+
+
+def delete_label(
+    service: GmailService, label_id: str, settings: Settings | None = None
+) -> None:
+    """Delete a label. Its messages keep the mail; they lose the label."""
+    execute_with_retry(partial(_delete_label, service, label_id), settings=settings)
+
+
+def _patch_label(service: GmailService, label_id: str, body: dict[str, Any]) -> Any:
+    return service.users().labels().patch(userId="me", id=label_id, body=body).execute()
+
+
+def patch_label(
+    service: GmailService,
+    label_id: str,
+    name: str,
+    settings: Settings | None = None,
+) -> None:
+    """Rename a label. Its messages keep the label under the new name."""
+    execute_with_retry(
+        partial(_patch_label, service, label_id, {"name": name}),
+        settings=settings,
+    )
+
+
+def _list_messages_by_label(
+    service: GmailService,
+    label_id: str,
+    request_size: int,
+    page_token: str | None,
+) -> Any:
+    return (
+        service.users()
+        .messages()
+        .list(
+            userId="me",
+            labelIds=[label_id],
+            maxResults=request_size,
+            pageToken=page_token,
+        )
+        .execute()
+    )
+
+
+def list_message_ids_by_label(
+    service: GmailService,
+    label_id: str,
+    max_results: int | None = None,
+    settings: Settings | None = None,
+) -> list[str]:
+    """Return message IDs carrying *label_id*, following every page."""
+    if max_results is not None and max_results <= 0:
+        return []
+    message_ids: list[str] = []
+    for page in iter_pages(
+        partial(_list_messages_by_label, service, label_id),
+        "messages",
+        max_results=max_results,
+        settings=settings,
+    ):
+        for message in page:
+            message_id = message.get("id")
+            if message_id:
+                message_ids.append(message_id)
+    return message_ids
+
+
 def _batch_modify(service: GmailService, chunk_body: dict[str, Any]) -> Any:
     return (
         service.users().messages().batchModify(userId="me", body=chunk_body).execute()

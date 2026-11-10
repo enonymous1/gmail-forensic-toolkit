@@ -75,17 +75,23 @@ class FakeMessages:
         pages: dict[str | None, dict[str, Any]] | None = None,
         messages: dict[str, dict[str, Any]] | None = None,
         raw_messages: dict[str, str] | None = None,
+        by_label: dict[str, list[str]] | None = None,
     ) -> None:
         self.pages = pages or {None: {"messages": []}}
         self.messages = messages or {}
         # id -> base64url raw payload, returned when get(format="raw").
         self.raw_messages = raw_messages or {}
+        # label id -> message ids carrying it, for labelIds listing.
+        self.by_label = by_label or {}
         self.list_calls: list[dict[str, Any]] = []
         self.get_calls: list[str] = []
         self.batch_modify_calls: list[dict[str, Any]] = []
 
     def list(self, **kwargs: Any) -> _Request:
         self.list_calls.append(kwargs)
+        if kwargs.get("labelIds"):
+            ids = self.by_label.get(str(kwargs["labelIds"][0]), [])
+            return _Request({"messages": [{"id": mid} for mid in ids]})
         page = self.pages.get(kwargs.get("pageToken"))
         if page is None:
             page = {"messages": []}
@@ -114,6 +120,8 @@ class FakeLabels:
         self.details = details or {}
         self.created: list[dict[str, Any]] = []
         self.get_calls: list[str] = []
+        self.deleted: list[str] = []
+        self.patched: list[dict[str, Any]] = []
 
     def list(self, **kwargs: Any) -> _Request:
         return _Request({"labels": self.labels})
@@ -134,6 +142,21 @@ class FakeLabels:
         self.created.append(body)
         self.labels.append(created)
         return _Request(created)
+
+    def delete(self, **kwargs: Any) -> _Request:
+        label_id = kwargs["id"]
+        self.deleted.append(label_id)
+        self.labels = [item for item in self.labels if item.get("id") != label_id]
+        return _Request({})
+
+    def patch(self, **kwargs: Any) -> _Request:
+        label_id = kwargs["id"]
+        body = kwargs["body"]
+        self.patched.append({"id": label_id, "name": body["name"]})
+        for item in self.labels:
+            if item.get("id") == label_id:
+                item["name"] = body["name"]
+        return _Request({"id": label_id, "name": body["name"]})
 
 
 class FakeFilters:
@@ -252,8 +275,9 @@ class FakeService:
         label_details: dict[str, dict[str, Any] | Exception] | None = None,
         raw_messages: dict[str, str] | None = None,
         filters: list[dict[str, Any]] | None = None,
+        by_label: dict[str, list[str]] | None = None,
     ) -> None:
-        self.messages_api = FakeMessages(pages, messages, raw_messages)
+        self.messages_api = FakeMessages(pages, messages, raw_messages, by_label)
         self.labels_api = FakeLabels(labels, label_details)
         self.settings_api = FakeSettings(filters)
 

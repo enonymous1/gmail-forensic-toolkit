@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.42.1. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.43.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -189,7 +189,13 @@ and `labels from-takeout` rebuilds the inventory from them. The
 repair prints progress to stderr every 1,000 reports so a long run
 never looks frozen (`--quiet` suppresses it), and it unfolds labels
 carrying a folded-header newline (e.g. `Category Updates`) instead of
-dropping the labels after it. A failed repair prints the report path
+dropping the labels after it. To move to one label per brand,
+`labels cleanup --dry-run` prints the plan from the
+brand-label-review CSVs (renames, deletes, creates, and the message
+impact) without any API call; `labels cleanup` applies it, and
+`--move-messages` also moves each deleted label's messages to their
+brand label first. Re-point the filters to the brand labels before
+running it, or new mail re-creates the per-sender label. A failed repair prints the report path
 and the reason (the original is restored, so the report is left
 mangled, never corrupted). `--workers N` repairs in N worker
 processes (default 1 = sequential; measured ~1.3× at 4 workers on

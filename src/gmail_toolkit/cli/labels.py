@@ -299,5 +299,64 @@ def repair(
         )
 
 
+@app.command()
+def cleanup(
+    review_dir: Path = typer.Option(
+        Path("brand-label-review"),
+        "--review-dir",
+        help="Folder holding labels-to-remove.csv and labels-to-create.csv.",
+    ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Print the plan without making any API call.",
+    ),
+    move_messages: bool = typer.Option(
+        False,
+        "--move-messages",
+        help="Also move each deleted label's messages to its brand label.",
+    ),
+) -> None:
+    """Clean up labels to one per brand, from the review CSVs.
+
+    Renames a brand's single per-sender label to the brand name (its
+    messages keep the label), deletes the remaining per-sender and
+    sub-labels, and creates the brand labels that are missing. Without
+    --move-messages, the messages under a deleted label keep the mail
+    but lose the brand filing; with it, they are moved to the brand
+    label first. Re-point the filters to the brand labels before
+    running this, or new mail re-creates the per-sender label.
+    """
+    from ..labels_cleanup import (
+        apply_cleanup_plan,
+        build_cleanup_plan,
+        plan_summary,
+    )
+
+    try:
+        plan = build_cleanup_plan(review_dir)
+    except FileNotFoundError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    for line in plan_summary(plan, move_messages=move_messages):
+        typer.echo(line)
+    if dry_run:
+        typer.echo("\nDry run — no API calls were made.")
+        return
+    typer.echo("\nApplying the plan...")
+    result = apply_cleanup_plan(get_gmail_service(), plan, move_messages=move_messages)
+    typer.echo(
+        f"\n{result.renamed} renamed, {result.deleted} deleted, "
+        f"{result.created} created"
+        + (f", {result.messages_moved:,} message(s) moved" if move_messages else "")
+        + "."
+    )
+    if result.skipped:
+        typer.echo(f"{len(result.skipped)} skipped:")
+        for note in result.skipped[:20]:
+            typer.echo(f"  {note}")
+        if len(result.skipped) > 20:
+            typer.echo(f"  ... and {len(result.skipped) - 20} more")
+
+
 if __name__ == "__main__":
     app()

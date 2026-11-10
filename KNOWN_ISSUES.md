@@ -36,7 +36,12 @@ entry holds what is known and what to do about it.
   the viewer Filters page has nothing to show.
 - **Next step:** retry `filters list` later; a 503 is Google's "try
   again later" and may clear on its own. There is no alternative API
-  that lists filters.
+  that lists filters. **Workaround (2.37.0):** save the Gmail web UI
+  Filters page as a Markdown table and run
+  `gmail-toolkit filters import filters.md` — it builds the same
+  `exports/filters/filters.json` from that snapshot, so the viewer
+  Filters page works now; a later successful `filters list`
+  overwrites it with live data.
 - **Diagnosis:** the scripts in `diagnostics/` isolated it layer by
   layer (transport, then auth, then the endpoint) — see
   `diagnostics/README.md` for the sequence and the results.

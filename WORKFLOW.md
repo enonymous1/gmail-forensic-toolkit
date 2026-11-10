@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.36.0. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.37.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -207,7 +207,9 @@ via the label inventory. Filters are account settings, not messages,
 so they are not in a Takeout; reading them needs the
 `gmail.settings.basic` scope, so delete `credentials/token.json` once
 and sign in again the first time you run it. It never creates or
-changes a filter.
+changes a filter. If the live list 503s for the account,
+`gmail-toolkit filters import filters.md` builds the same JSON from
+the Gmail web UI's Filters page saved as a Markdown table.
 
 ## 3. Define the structure
 

@@ -1,5 +1,32 @@
 # Changelog
 
+## 2.37.0 — 2026-11-09
+
+### Added
+
+- `filters import <file.md>`: build `exports/filters/filters.json`
+  from the Gmail web UI's Filters page saved as a Markdown table, so
+  the viewer Filters page works while the live
+  `users.settings.filters.list` endpoint 503s for the account (see
+  KNOWN_ISSUES.md). Each table row becomes one filter in the same
+  JSON shape the live list writes: `from:(address)` criteria become
+  `{"from": ...}`, `list:...` criteria become `{"query": "list:..."}`,
+  and the actions map to `addLabelIds` (the label name, which is also
+  the id the from-takeout labels inventory uses, so the viewer
+  resolves it), `removeLabelIds` (`INBOX` for Skip Inbox, `SPAM` for
+  Never send it to Spam), and `STARRED` for Star it. Markdown
+  backslash escapes are undone, and a label that itself contains
+  quotes (e.g. `Retail/"Bed Bath & Beyond" <...>`) survives. Rows
+  that cannot be imported — an empty filter, an unknown criteria
+  operator, an unknown action — are skipped with a line number and
+  reason instead of failing the whole import, and the summary says
+  how many were imported and from where. Imported filters get
+  `id` values `imported-0001` ... so they are recognisable as a
+  web-UI snapshot, not live API data; a later successful
+  `filters list` overwrites the file with live data. Verified on a
+  real 1,390-row export: 1,390 imported, 1 skipped (the empty
+  filter), and the viewer shows "1390 filter(s)".
+
 ## 2.20.0 — 2026-11-07
 
 ### Added

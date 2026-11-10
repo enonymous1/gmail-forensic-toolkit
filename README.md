@@ -59,7 +59,11 @@ What it does, in one line each:
   `gmail.settings.basic` scope (there is no read-only filters scope);
   delete `credentials/token.json` once so the next run re-authorizes
   with it. The viewer's Filters page shows the list with each filter's
-  label IDs resolved to names via the label inventory.
+  label IDs resolved to names via the label inventory. If the live
+  list fails (the endpoint 503s for some accounts — see
+  KNOWN_ISSUES.md), `filters import <file.md>` builds the same JSON
+  from the Gmail web UI's Filters page saved as a Markdown table, so
+  the viewer page works from that snapshot instead.
 - **Calendar** — export Google Calendar data as CSV. `calendar calendars`
   lists every calendar, `calendar upcoming` exports the next events on one
   calendar, and `calendar events --all` exports every event of every
@@ -244,8 +248,11 @@ gmail-toolkit labels repair --workers 4
 
 # Filter list (read-only; live only — filters are account settings, not
 # messages, so they are not in a Takeout. Delete credentials/token.json
-# once so the next run re-authorizes with the gmail.settings.basic scope):
+# once so the next run re-authorizes with the gmail.settings.basic scope.
+# If the live list 503s for the account, save the Gmail web UI Filters
+# page as a Markdown table and import that instead):
 gmail-toolkit filters list
+# gmail-toolkit filters import filters.md
 gmail-toolkit index update
 
 # Calendar exports (read-only; delete credentials/token.json first if your

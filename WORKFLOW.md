@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.40.0. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.41.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -210,6 +210,11 @@ and sign in again the first time you run it. It never creates or
 changes a filter. If the live list 503s for the account,
 `gmail-toolkit filters import filters.md` builds the same JSON from
 the Gmail web UI's Filters page saved as a Markdown table.
+`gmail-toolkit filters export <file.md|file.json>` writes the same
+filters as Gmail's import XML (`mailFilters.xml`), the format the web
+UI's "Import filters" accepts — the only way to restore a filter set
+after a bulk delete, since the API has no import/export. Import
+creates new filters and auto-creates the labels they name.
 
 ## 3. Define the structure
 

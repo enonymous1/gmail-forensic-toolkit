@@ -67,7 +67,17 @@ What it does, in one line each:
   list fails (the endpoint 503s for some accounts — see
   KNOWN_ISSUES.md), `filters import <file.md>` builds the same JSON
   from the Gmail web UI's Filters page saved as a Markdown table, so
-  the viewer page works from that snapshot instead.
+  the viewer page works from that snapshot instead. `filters export
+  <file.md|file.json>` writes the same filters as Gmail's own import
+  XML (`mailFilters.xml`, Atom feed with Google Apps properties), the
+  format the web UI's "Import filters" accepts — the Gmail API does
+  not speak it at all, so the XML is the only way to make a filter
+  set restorable after a bulk delete. Import creates new filters and
+  auto-creates the labels they name. The XML uses label names; a live
+  filter's opaque label IDs are resolved via the labels inventory
+  (`exports/labels/labels.json`) when it exists, and an ID that cannot
+  be resolved is skipped with a warning rather than written as a
+  wrongly-named label.
 - **Calendar** — export Google Calendar data as CSV. `calendar calendars`
   lists every calendar, `calendar upcoming` exports the next events on one
   calendar, and `calendar events --all` exports every event of every

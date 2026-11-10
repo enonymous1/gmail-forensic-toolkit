@@ -235,3 +235,145 @@ def test_filters_page_renders_imported_filters(tmp_path: Path) -> None:
     assert b"Pilot" in response.data
     assert b"list:(AMF Bowling Co.)" in response.data
     assert b"STARRED" in response.data
+
+
+def _xml_entries(xml_text: str) -> list[dict[str, str]]:
+    """Parse Gmail filter XML into one {property: value} dict per entry."""
+    import xml.etree.ElementTree as ET
+
+    ns = {
+        "atom": "http://www.w3.org/2005/Atom",
+        "apps": "http://schemas.google.com/apps/2006",
+    }
+    root = ET.fromstring(xml_text)
+    entries = []
+    for entry in root.findall("atom:entry", ns):
+        props = {}
+        for prop in entry.findall("apps:property", ns):
+            props[prop.get("name")] = prop.get("value")
+        entries.append(props)
+    return entries
+
+
+def test_filters_export_xml_from_md(tmp_path: Path) -> None:
+    source = tmp_path / "filters.md"
+    source.write_text(_WEB_UI_EXPORT, encoding="utf-8")
+    output = tmp_path / "mailFilters.xml"
+    result = runner.invoke(
+        app, ["filters", "export", str(source), "--output", str(output)]
+    )
+    assert result.exit_code == 0, result.output
+    assert "Exported 5 filter(s)" in result.output
+    entries = _xml_entries(output.read_text(encoding="utf-8"))
+    assert len(entries) == 5
+    assert entries[0] == {
+        "from": "news@example.com",
+        "label": "Example News <news@example.com>",
+        "shouldArchive": "true",
+    }
+    assert entries[1] == {
+        "from": "alerts@example.org",
+        "shouldArchive": "true",
+        "shouldNeverSpam": "true",
+    }
+    # A list: criteria is a search query, so it becomes hasTheWord.
+    assert entries[2]["hasTheWord"] == "list:(AMF Bowling Co.)"
+    assert entries[2]["label"] == "Retail/~AMF Bowling~"
+    # A label that itself contains quotes survives the round trip.
+    assert entries[3]["label"] == 'Retail/"Bed Bath & Beyond" <shop@example.com>'
+    assert entries[4]["label"] == "Pilot"
+    assert entries[4]["shouldStar"] == "true"
+
+
+def test_filters_export_xml_resolves_label_ids(tmp_path: Path) -> None:
+    """A live filter's opaque label ID becomes the label name."""
+    source = tmp_path / "filters.json"
+    source.write_text(
+        json.dumps(
+            [
+                {
+                    "id": "abc123",
+                    "criteria": {"from": "news@example.com"},
+                    "action": {
+                        "addLabelIds": ["Label_9"],
+                        "removeLabelIds": ["INBOX"],
+                    },
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    labels = tmp_path / "labels.json"
+    labels.write_text(
+        json.dumps([{"id": "Label_9", "name": "Example News", "type": "user"}]),
+        encoding="utf-8",
+    )
+    output = tmp_path / "mailFilters.xml"
+    result = runner.invoke(
+        app,
+        [
+            "filters",
+            "export",
+            str(source),
+            "--output",
+            str(output),
+            "--labels",
+            str(labels),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    entries = _xml_entries(output.read_text(encoding="utf-8"))
+    assert entries[0]["label"] == "Example News"
+    assert entries[0]["shouldArchive"] == "true"
+
+
+def test_filters_export_xml_unresolved_label_id_warns(tmp_path: Path) -> None:
+    """An opaque label ID with no inventory is skipped, not invented."""
+    source = tmp_path / "filters.json"
+    source.write_text(
+        json.dumps(
+            [
+                {
+                    "id": "abc123",
+                    "criteria": {"from": "news@example.com"},
+                    "action": {"addLabelIds": ["Label_9"]},
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    output = tmp_path / "mailFilters.xml"
+    result = runner.invoke(
+        app, ["filters", "export", str(source), "--output", str(output)]
+    )
+    assert result.exit_code == 0, result.output
+    assert "unresolved label id 'Label_9'" in result.output
+    entries = _xml_entries(output.read_text(encoding="utf-8"))
+    assert "label" not in entries[0]
+
+
+def test_filters_export_xml_size_criteria() -> None:
+    """An API size becomes size + sizeOperator + sizeUnit."""
+    xml, _warnings = filters_module.filters_to_xml(
+        [
+            {
+                "id": "x",
+                "criteria": {
+                    "from": "big@example.com",
+                    "size": "5MB",
+                    "sizeComparison": "larger",
+                },
+                "action": {"removeLabelIds": ["INBOX"]},
+            }
+        ]
+    )
+    entries = _xml_entries(xml)
+    assert entries[0]["size"] == "5"
+    assert entries[0]["sizeOperator"] == "s_sl"
+    assert entries[0]["sizeUnit"] == "s_smb"
+
+
+def test_filters_export_missing_file(tmp_path: Path) -> None:
+    result = runner.invoke(app, ["filters", "export", str(tmp_path / "nope.md")])
+    assert result.exit_code != 0
+    assert "no such file" in result.output

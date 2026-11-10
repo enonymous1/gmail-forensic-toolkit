@@ -1,18 +1,32 @@
-"""Export the Gmail filter list as JSON (read-only).
+"""Export the Gmail filter list as JSON (read-only) or as Gmail's
+web-UI import XML.
 
 Gmail filters are account settings, not messages, so they are not in
-a Takeout — this reads them live via ``users.settings.filters.list``
-and writes the response under ``exports/filters/`` in the working
-directory, the same shape the labels inventory uses. Reading filters
-needs the ``gmail.settings.basic`` scope; a stored token created
-before that scope was added must be deleted once so the next run
-re-authorizes. Nothing here creates or changes a filter.
+a Takeout — ``filters list`` reads them live via
+``users.settings.filters.list`` and writes the response under
+``exports/filters/`` in the working directory, the same shape the
+labels inventory uses. Reading filters needs the
+``gmail.settings.basic`` scope; a stored token created before that
+scope was added must be deleted once so the next run re-authorizes.
+Nothing here creates or changes a filter.
+
+``filters export`` writes the same filters as Gmail's own Atom-feed
+XML (``mailFilters.xml``), the format the web UI's "Import filters"
+accepts. The Gmail API does not speak that format at all, so the XML
+is the only way to make a filter set restorable after a bulk delete:
+import creates new filters (new IDs, duplicates allowed) and
+auto-creates any label named in a ``label`` property. The XML uses
+label *names*; the API uses opaque label IDs, so a live filter's
+``addLabelIds`` entries are resolved to names via the labels
+inventory (``exports/labels/labels.json``) when it exists.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +37,7 @@ from ..gmail_api import list_filters
 from ..paths import ensure_directory, write_text_atomic
 from ..services import GmailService
 
-app = typer.Typer(help="Export the Gmail filter list as JSON.")
+app = typer.Typer(help="Export the Gmail filter list as JSON or import XML.")
 
 # Criteria keys in the order they are shown, so the one-line summary
 # reads the same way for every filter.
@@ -239,6 +253,262 @@ def import_cmd(
 ) -> None:
     """Import filters from a Gmail web UI export (Markdown table)."""
     import_filters(source, output)
+
+
+# --- Export to Gmail's web-UI XML format ---------------------------------
+# The web UI's "Import filters" takes an Atom feed with Google Apps
+# namespace properties. Each criterion and each action is one
+# <apps:property name='...' value='...'/>. The mapping from the API's
+# JSON shape to the XML properties (from Gmail's own export format,
+# reverse-engineered — Google publishes no schema):
+#
+#   criteria.from -> from            criteria.to -> to
+#   criteria.subject -> subject      criteria.query -> hasTheWord
+#   criteria.negatedQuery -> doesNotHaveTheWord
+#   criteria.hasAttachment -> hasAttachment
+#   criteria.excludeChats -> excludeChats
+#   criteria.size + sizeComparison -> size + sizeOperator + sizeUnit
+#   addLabelIds STARRED -> shouldStar='true'
+#   addLabelIds TRASH -> shouldTrash='true'
+#   addLabelIds IMPORTANT -> shouldAlwaysMarkAsImportant='true'
+#   addLabelIds CATEGORY_* -> smartLabelToApply='^smartlabel_*'
+#   addLabelIds <name> -> label='<name>'
+#   removeLabelIds INBOX -> shouldArchive='true'
+#   removeLabelIds UNREAD -> shouldMarkAsRead='true'
+#   removeLabelIds SPAM -> shouldNeverSpam='true'
+#   removeLabelIds IMPORTANT -> shouldNeverMarkAsImportant='true'
+#   action.forwardTo -> forwardTo
+#
+# The XML needs label *names*. A web-UI import already stores names
+# in addLabelIds; a live API filter stores opaque IDs (``Label_123``),
+# resolved to names via the labels inventory when it exists. An ID
+# that cannot be resolved is skipped with a warning — writing the
+# opaque ID would create a wrongly-named label on import.
+
+_ATOM_NS = "http://www.w3.org/2005/Atom"
+_APPS_NS = "http://schemas.google.com/apps/2006"
+
+_ADD_LABEL_XML = {
+    "STARRED": "shouldStar",
+    "TRASH": "shouldTrash",
+    "IMPORTANT": "shouldAlwaysMarkAsImportant",
+}
+_REMOVE_LABEL_XML = {
+    "INBOX": "shouldArchive",
+    "UNREAD": "shouldMarkAsRead",
+    "SPAM": "shouldNeverSpam",
+    "IMPORTANT": "shouldNeverMarkAsImportant",
+}
+_SMART_LABELS = {
+    "CATEGORY_PERSONAL": "^smartlabel_personal",
+    "CATEGORY_SOCIAL": "^smartlabel_social",
+    "CATEGORY_PROMOTIONS": "^smartlabel_promo",
+    "CATEGORY_UPDATES": "^smartlabel_notification",
+    "CATEGORY_FORUMS": "^smartlabel_group",
+}
+_OPAQUE_LABEL_RE = re.compile(r"^Label_\d+$")
+_SIZE_RE = re.compile(r"^(\d+)\s*(B|KB|MB|GB)?$", re.IGNORECASE)
+_SIZE_UNITS = {"B": "s_sb", "KB": "s_skb", "MB": "s_smb"}
+
+
+def _load_label_names(labels_path: Path | None) -> dict[str, str]:
+    """Map label id -> name from a labels inventory, or {} when absent."""
+    if labels_path is None or not labels_path.is_file():
+        return {}
+    try:
+        data = json.loads(labels_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return {}
+    names: dict[str, str] = {}
+    if isinstance(data, list):
+        for entry in data:
+            if isinstance(entry, dict) and "id" in entry and "name" in entry:
+                names[str(entry["id"])] = str(entry["name"])
+    return names
+
+
+def _size_properties(size: str, comparison: str | None) -> list[tuple[str, str]]:
+    """Split an API size ("5MB", "100KB", "1024") into XML properties."""
+    match = _SIZE_RE.match(size.strip())
+    if match is None:
+        return []
+    value = int(match.group(1))
+    unit = (match.group(2) or "B").upper()
+    if unit == "GB":
+        # The XML has no GB unit; fold it into MB.
+        value *= 1024
+        unit = "MB"
+    operator = "s_ss" if (comparison or "").lower() == "smaller" else "s_sl"
+    return [
+        ("size", str(value)),
+        ("sizeOperator", operator),
+        ("sizeUnit", _SIZE_UNITS[unit]),
+    ]
+
+
+def _filter_properties(
+    entry: dict[str, Any], label_names: dict[str, str]
+) -> tuple[list[tuple[str, str]], list[str]]:
+    """The XML properties for one filter, plus warnings for skipped parts."""
+    criteria = entry.get("criteria")
+    if not isinstance(criteria, dict):
+        criteria = {}
+    action = entry.get("action")
+    if not isinstance(action, dict):
+        action = {}
+    props: list[tuple[str, str]] = []
+    warnings: list[str] = []
+    for key in ("from", "to", "subject"):
+        if key in criteria:
+            props.append((key, str(criteria[key])))
+    if "query" in criteria:
+        props.append(("hasTheWord", str(criteria["query"])))
+    if "negatedQuery" in criteria:
+        props.append(("doesNotHaveTheWord", str(criteria["negatedQuery"])))
+    if "hasAttachment" in criteria:
+        props.append(
+            ("hasAttachment", "true" if criteria["hasAttachment"] else "false")
+        )
+    if "excludeChats" in criteria:
+        props.append(("excludeChats", "true" if criteria["excludeChats"] else "false"))
+    if "size" in criteria:
+        props.extend(
+            _size_properties(str(criteria["size"]), criteria.get("sizeComparison"))
+        )
+    add = action.get("addLabelIds") or []
+    remove = action.get("removeLabelIds") or []
+    for label_id in add:
+        label_id = str(label_id)
+        if label_id in _ADD_LABEL_XML:
+            props.append((_ADD_LABEL_XML[label_id], "true"))
+        elif label_id in _SMART_LABELS:
+            props.append(("smartLabelToApply", _SMART_LABELS[label_id]))
+        elif label_id.startswith("CATEGORY_"):
+            warnings.append(f"unmapped category label {label_id!r}")
+        elif _OPAQUE_LABEL_RE.match(label_id):
+            name = label_names.get(label_id)
+            if name is None:
+                warnings.append(f"unresolved label id {label_id!r}; skipped")
+            else:
+                props.append(("label", name))
+        else:
+            # Already a name (a web-UI import stores names).
+            props.append(("label", label_id))
+    for label_id in remove:
+        label_id = str(label_id)
+        if label_id in _REMOVE_LABEL_XML:
+            props.append((_REMOVE_LABEL_XML[label_id], "true"))
+    if "forwardTo" in action:
+        props.append(("forwardTo", str(action["forwardTo"])))
+    return props, warnings
+
+
+def filters_to_xml(
+    filters: list[dict[str, Any]], label_names: dict[str, str] | None = None
+) -> tuple[str, list[str]]:
+    """Render filters as Gmail's Atom-feed XML; returns (xml, warnings).
+
+    Built with ElementTree, never string concatenation, so hostile
+    sender/label strings are escaped structurally. Gmail ignores the
+    entry ids on import (it assigns new ones), so they are sequential.
+    """
+    ET.register_namespace("", _ATOM_NS)
+    ET.register_namespace("apps", _APPS_NS)
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    feed = ET.Element(f"{{{_ATOM_NS}}}feed")
+    title = ET.SubElement(feed, f"{{{_ATOM_NS}}}title")
+    title.text = "Mail Filters"
+    feed_id = ET.SubElement(feed, f"{{{_ATOM_NS}}}id")
+    feed_id.text = "tag:mail.google.com,2008:filter"
+    updated = ET.SubElement(feed, f"{{{_ATOM_NS}}}updated")
+    updated.text = now
+    warnings: list[str] = []
+    for index, entry in enumerate(filters, start=1):
+        props, entry_warnings = _filter_properties(entry, label_names or {})
+        for warning in entry_warnings:
+            warnings.append(f"filter {entry.get('id', index)}: {warning}")
+        item = ET.SubElement(feed, f"{{{_ATOM_NS}}}entry")
+        category = ET.SubElement(item, f"{{{_ATOM_NS}}}category")
+        category.set("term", "filter")
+        item_title = ET.SubElement(item, f"{{{_ATOM_NS}}}title")
+        item_title.text = "Mail Filter"
+        item_id = ET.SubElement(item, f"{{{_ATOM_NS}}}id")
+        item_id.text = f"tag:mail.google.com,2008:filter:{index}"
+        item_updated = ET.SubElement(item, f"{{{_ATOM_NS}}}updated")
+        item_updated.text = now
+        ET.SubElement(item, f"{{{_ATOM_NS}}}content")
+        for name, value in props:
+            prop = ET.SubElement(item, f"{{{_APPS_NS}}}property")
+            prop.set("name", name)
+            prop.set("value", value)
+    ET.indent(feed)
+    xml = ET.tostring(feed, encoding="unicode")
+    return "<?xml version='1.0' encoding='UTF-8'?>\n" + xml, warnings
+
+
+def _load_filters_source(source: Path) -> list[dict[str, Any]]:
+    """Read filters from a .md web-UI export or a .json inventory."""
+    if not source.is_file():
+        raise typer.BadParameter(f"no such file: {source}")
+    if source.suffix.lower() == ".md":
+        filters, skipped = parse_web_ui_filters(source.read_text(encoding="utf-8"))
+        for line_no, reason in skipped:
+            typer.echo(f"  skipped line {line_no}: {reason}")
+        return filters
+    if source.suffix.lower() == ".json":
+        data = json.loads(source.read_text(encoding="utf-8"))
+        if not isinstance(data, list):
+            raise typer.BadParameter(f"{source} is not a filter list")
+        return data
+    raise typer.BadParameter(f"unsupported filter source: {source} (use .md or .json)")
+
+
+def export_filters_xml(
+    source: Path,
+    output: Path,
+    labels_path: Path | None = None,
+) -> int:
+    """Write the filters in *source* as Gmail import XML; return count."""
+    filters = _load_filters_source(source)
+    label_names = _load_label_names(labels_path)
+    xml, warnings = filters_to_xml(filters, label_names)
+    ensure_directory(output.parent)
+    write_text_atomic(output, xml)
+    typer.echo(f"Exported {len(filters)} filter(s) to {output}")
+    for warning in warnings:
+        typer.echo(f"  warning: {warning}")
+    typer.echo(
+        "Import it in Gmail: Settings -> Filters and Blocked Addresses"
+        " -> Import filters."
+    )
+    typer.echo("Import creates new filters; it does not overwrite existing ones.")
+    return len(filters)
+
+
+@app.command("export")
+def export_cmd(
+    source: Path = typer.Argument(
+        ...,
+        help="A filters.md web-UI export or a filters.json inventory.",
+    ),
+    output: Path = typer.Option(
+        Path("exports") / "filters" / "mailFilters.xml",
+        "--output",
+        help="Where to write the Gmail import XML.",
+    ),
+    labels: Path | None = typer.Option(
+        None,
+        "--labels",
+        help="Labels inventory (JSON) for resolving label IDs to names.",
+    ),
+) -> None:
+    """Export filters as Gmail's web-UI import XML."""
+    labels_path = labels
+    if labels_path is None:
+        default = Path("exports") / "labels" / "labels.json"
+        if default.is_file():
+            labels_path = default
+    export_filters_xml(source, output, labels_path)
 
 
 if __name__ == "__main__":

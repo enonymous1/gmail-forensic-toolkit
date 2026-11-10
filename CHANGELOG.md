@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.41.0 — 2026-11-10
+
+### Added
+
+- `filters export <file.md|file.json>` writes the filters as Gmail's
+  web-UI import XML (`mailFilters.xml`, Atom feed with Google Apps
+  namespace properties) — the format Settings → Filters and Blocked
+  Addresses → Import filters accepts. The Gmail API does not speak
+  that format, so the XML is the only way to make a filter set
+  restorable after a bulk delete: import creates new filters (new
+  IDs, duplicates allowed) and auto-creates the labels they name.
+  Criteria map `from`/`to`/`subject` directly, `query` becomes
+  `hasTheWord`, `negatedQuery` becomes `doesNotHaveTheWord`, and
+  `size` splits into `size` + `sizeOperator` + `sizeUnit`; actions
+  map `INBOX`/`UNREAD`/`SPAM`/`IMPORTANT` in `removeLabelIds` to
+  `shouldArchive`/`shouldMarkAsRead`/`shouldNeverSpam`/
+  `shouldNeverMarkAsImportant`, `STARRED`/`TRASH`/`IMPORTANT` in
+  `addLabelIds` to `shouldStar`/`shouldTrash`/
+  `shouldAlwaysMarkAsImportant`, `CATEGORY_*` to
+  `smartLabelToApply`, and any other `addLabelIds` entry to `label`.
+  The XML uses label names, so a live filter's opaque label IDs are
+  resolved via the labels inventory when it exists; an ID that
+  cannot be resolved is skipped with a warning, never written as a
+  wrongly-named label. Built with ElementTree, never string
+  concatenation, so sender/label strings are escaped structurally.
+
 ## 2.40.0 — 2026-11-10
 
 ### Added

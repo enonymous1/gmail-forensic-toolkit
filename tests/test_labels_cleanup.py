@@ -247,3 +247,69 @@ def test_cleanup_apply_skips_missing_label(
     assert result.exit_code == 0, result.output
     assert "3 skipped" in result.output
     assert "label not found" in result.output
+
+
+def test_cleanup_apply_logs_per_label_lines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each applied operation logs its own line with the label name.
+
+    The audit trail for a live run: the rename, the create, and each
+    delete name the label they touched, so the log — not just the
+    plan CSV — shows what actually changed. Asserted on the log
+    file itself: the CLI callback's ``force=True`` basicConfig
+    detaches caplog's handler, so caplog cannot see a CLI run.
+    """
+    review = _review_dir(tmp_path)
+    service = _fake_service()
+    monkeypatch.setattr("gmail_toolkit.cli.labels.get_gmail_service", lambda: service)
+    log_path = tmp_path / "api.log"
+    result = runner.invoke(
+        app,
+        [
+            "--log-file",
+            str(log_path),
+            "labels",
+            "cleanup",
+            "--review-dir",
+            str(review),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    content = log_path.read_text(encoding="utf-8")
+    assert "Renamed 'A News <a@example.com>' -> 'A'" in content
+    assert "Created label 'B'" in content
+    assert "Deleted label 'B One <b1@example.com>'" in content
+    assert "Deleted label 'B Two <b2@example.com>'" in content
+    assert "Deleted label 'C News <c@example.com>'" in content
+
+
+def test_cleanup_apply_logs_skipped_labels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Skipped labels are logged with their reason, not just printed.
+
+    The 2.46.1 run's 35 skips went to the terminal only; the log
+    file had no record of them. A skip now logs a warning as it
+    happens, so the log shows what did not change and why.
+    """
+    review = _review_dir(tmp_path)
+    service = FakeService(labels=[{"id": "L1", "name": "A News <a@example.com>"}])
+    monkeypatch.setattr("gmail_toolkit.cli.labels.get_gmail_service", lambda: service)
+    log_path = tmp_path / "api.log"
+    result = runner.invoke(
+        app,
+        [
+            "--log-file",
+            str(log_path),
+            "labels",
+            "cleanup",
+            "--review-dir",
+            str(review),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    content = log_path.read_text(encoding="utf-8")
+    assert "Skipped delete: label not found: 'B One <b1@example.com>'" in content
+    assert "Skipped delete: label not found: 'B Two <b2@example.com>'" in content
+    assert "Skipped delete: label not found: 'C News <c@example.com>'" in content

@@ -868,6 +868,10 @@ retry warnings and HTML-conversion fallbacks. Every live Gmail API
 call is logged with its method name and duration
 (`settings.filters.list`, `labels.patch`, ...), so a run leaves a
 review record of what ran, how long each call took, and what failed.
+`labels cleanup` also logs one line per label it touches — each
+rename, create, and delete names the label and how long its call
+took, and every skipped label logs its reason — so the log is an
+audit trail of what actually changed, not just a list of calls.
 Pass `--log-file <path>` before the subcommand
 (`gmail-toolkit --log-file api.log labels cleanup --renames-only`)
 to write that record to a file as well as stderr — the file always

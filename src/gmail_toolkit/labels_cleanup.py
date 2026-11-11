@@ -30,11 +30,15 @@ Order matters. Filters must be re-pointed to the brand labels
 from __future__ import annotations
 
 import csv
+import logging
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .gmail_api import create_label, delete_label, list_labels, patch_label
 from .services import GmailService
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -260,23 +264,39 @@ def apply_cleanup_plan(
     for rename in plan.renames:
         label_id = live.get(rename.old_name)
         if label_id is None:
+            logger.warning("Skipped rename: label not found: %r", rename.old_name)
             result.skipped.append(f"rename: label not found: {rename.old_name!r}")
             continue
+        started = time.monotonic()
         patch_label(service, label_id, rename.brand)
+        logger.info(
+            "Renamed %r -> %r (%.2fs)",
+            rename.old_name,
+            rename.brand,
+            time.monotonic() - started,
+        )
         result.renamed += 1
     if renames_only:
         return result
     for create in plan.creates:
         if create.brand in live:
+            logger.info("Brand label %r already exists, reused", create.brand)
             result.created += 1
             continue
+        started = time.monotonic()
         create_label(service, create.brand)
+        logger.info(
+            "Created label %r (%.2fs)", create.brand, time.monotonic() - started
+        )
         result.created += 1
     for delete in plan.deletes:
         label_id = live.get(delete.name)
         if label_id is None:
+            logger.warning("Skipped delete: label not found: %r", delete.name)
             result.skipped.append(f"delete: label not found: {delete.name!r}")
             continue
+        started = time.monotonic()
         delete_label(service, label_id)
+        logger.info("Deleted label %r (%.2fs)", delete.name, time.monotonic() - started)
         result.deleted += 1
     return result

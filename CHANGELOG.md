@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.47.0 — 2026-11-10
+
+- **Per-label lines in the log for `labels cleanup`.** The 2.45.0
+  log recorded each API call's method and duration only, so a
+  renames run left 831 near-identical lines and no record of
+  which label each call touched — and the 35 skipped labels went
+  to the terminal only, never to the log. The apply now logs one
+  line per label: `Renamed '<old>' -> '<brand>' (0.42s)`,
+  `Created label '<brand>' (0.31s)`, `Deleted label '<name>'
+  (0.38s)`, a reused brand label noted as reused, and every skip
+  as a warning with its reason (`Skipped rename: label not
+  found: '<name>'`). The log file is now an audit trail of what
+  actually changed, not just a list of calls.
+
 ## 2.46.1 — 2026-11-10
 
 - **Fix: the live renames run crashed before renaming anything.**

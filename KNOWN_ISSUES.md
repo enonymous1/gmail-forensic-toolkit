@@ -58,6 +58,25 @@ entry holds what is known and what to do about it.
   the prior report. Draft kept in
   `diagnostics/gmail-filters-issue-report.md`.
 
+## Gmail API can refuse to delete a user label (HTTP 400 failedPrecondition)
+
+- **Status:** Open — server-side, cause unknown; the toolkit now
+  survives it (2.48.0).
+- **Observed:** 2026-11-11, during the live delete leg.
+- **Symptom:** `labels.delete` on `Games/Epic Games
+  <noreply@github.com>` (a plain user label, 1 message) returned
+  HTTP 400 failedPrecondition and aborted the apply. Ruled out:
+  no filter references the label (checked the fresh web UI
+  export, the corrected import file, and the post-import export,
+  exact and case-insensitive); it is not a system label; it has
+  no child labels. Gmail's reason for refusing this label is
+  unknown.
+- **Impact:** before 2.48.0 the apply aborted on the first such
+  label. From 2.48.0 a delete (or rename, or create) that fails
+  with HTTP 400 or 404 is logged as a skip and the run continues;
+  the label stays, listed in the terminal summary, and can be
+  deleted in the web UI or retried later.
+
 ## Live operations not yet exercised
 
 Not defects — steps that have never been run against a live account,

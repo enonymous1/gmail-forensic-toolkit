@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.48.0 — 2026-11-11
+
+- **A refused label no longer aborts `labels cleanup`.** The
+  live delete leg died on `labels.delete` returning HTTP 400
+  failedPrecondition for one plain user label (`Games/Epic Games
+  <noreply@github.com>`, 1 message) — no filter referenced it, it
+  is not a system label, and it has no child labels, so Gmail's
+  reason for refusing it is unknown. Whatever the cause, one label
+  must not kill a 4,058-call run: a rename, create, or delete that
+  fails with HTTP 400 or 404 is now logged as a skip (`Skipped
+  delete: HTTP 400: '<name>'`) and the run continues; the skipped
+  label stays, listed in the terminal summary for a later retry or
+  a web-UI delete. Anything else — a 5xx, a network error, a 429
+  that exhausted its retries — still aborts the run, because that
+  is about the environment rather than the label. Tests cover a
+  400 skip on each of the three operations and a 500 still
+  aborting.
+
 ## 2.47.0 — 2026-11-10
 
 - **Per-label lines in the log for `labels cleanup`.** The 2.45.0

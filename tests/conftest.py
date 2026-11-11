@@ -109,9 +109,13 @@ class FakeLabels:
         self,
         labels: list[dict[str, str]] | None = None,
         details: dict[str, dict[str, Any] | Exception] | None = None,
+        call_errors: dict[str, Exception] | None = None,
     ) -> None:
         self.labels = labels or []
         self.details = details or {}
+        # Failures to raise from one call, keyed "delete:<id>",
+        # "patch:<id>" or "create:<name>".
+        self.call_errors = call_errors or {}
         self.created: list[dict[str, Any]] = []
         self.get_calls: list[str] = []
         self.deleted: list[str] = []
@@ -141,6 +145,9 @@ class FakeLabels:
 
     def create(self, **kwargs: Any) -> _Request:
         body = kwargs["body"]
+        error = self.call_errors.get(f"create:{body['name']}")
+        if error is not None:
+            return _Request(None, error=error)
         created = {"id": "label-new", "name": body["name"]}
         self.created.append(body)
         self.labels.append(created)
@@ -148,6 +155,9 @@ class FakeLabels:
 
     def delete(self, **kwargs: Any) -> _Request:
         label_id = kwargs["id"]
+        error = self.call_errors.get(f"delete:{label_id}")
+        if error is not None:
+            return _Request(None, error=error)
         self.deleted.append(label_id)
         self.labels = [item for item in self.labels if item.get("id") != label_id]
         return _Request({})
@@ -155,6 +165,9 @@ class FakeLabels:
     def patch(self, **kwargs: Any) -> _Request:
         label_id = kwargs["id"]
         body = kwargs["body"]
+        error = self.call_errors.get(f"patch:{label_id}")
+        if error is not None:
+            return _Request(None, error=error)
         self.patched.append({"id": label_id, "name": body["name"]})
         for item in self.labels:
             if item.get("id") == label_id:
@@ -278,9 +291,10 @@ class FakeService:
         label_details: dict[str, dict[str, Any] | Exception] | None = None,
         raw_messages: dict[str, str] | None = None,
         filters: list[dict[str, Any]] | None = None,
+        label_call_errors: dict[str, Exception] | None = None,
     ) -> None:
         self.messages_api = FakeMessages(pages, messages, raw_messages)
-        self.labels_api = FakeLabels(labels, label_details)
+        self.labels_api = FakeLabels(labels, label_details, label_call_errors)
         self.settings_api = FakeSettings(filters)
 
     def users(self) -> FakeUsers:

@@ -35,10 +35,28 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from googleapiclient.errors import HttpError
+
 from .gmail_api import create_label, delete_label, list_labels, patch_label
 from .services import GmailService
 
 logger = logging.getLogger(__name__)
+
+# A per-label failure with one of these statuses is about that
+# label, not the run: Gmail can refuse a single label (observed
+# 2026-11-11: labels.delete on a plain user label returned HTTP
+# 400 failedPrecondition with no filter referencing it) and
+# retrying the same call cannot fix it. Skip it with a note and
+# keep going; anything else (a 5xx, a network error, a 429 that
+# exhausted its retries) still aborts the run, because that is
+# about the environment, and re-running cleanly is the recovery.
+_SKIPPABLE_HTTP_STATUSES = frozenset({400, 404})
+
+
+def _skippable_status(exc: HttpError) -> int | None:
+    """HTTP status when *exc* is a skippable per-label failure, else None."""
+    status = getattr(exc.resp, "status", None)
+    return status if status in _SKIPPABLE_HTTP_STATUSES else None
 
 
 @dataclass(frozen=True)
@@ -249,7 +267,10 @@ def apply_cleanup_plan(
     labels. A label named in the plan but absent from the live
     account is skipped with a note, not a failure — the review CSVs
     may be stale. A brand label that already exists is reused, not
-    created twice.
+    created twice. A single label call that fails with HTTP 400 or
+    404 is likewise skipped with a note and the run continues: one
+    label Gmail refuses cannot be allowed to abort the other four
+    thousand. Anything else still aborts the run.
 
     With ``renames_only`` set, only the renames run — no creates,
     no deletes — so the least-damaging leg can go first on its own.
@@ -268,7 +289,15 @@ def apply_cleanup_plan(
             result.skipped.append(f"rename: label not found: {rename.old_name!r}")
             continue
         started = time.monotonic()
-        patch_label(service, label_id, rename.brand)
+        try:
+            patch_label(service, label_id, rename.brand)
+        except HttpError as exc:
+            status = _skippable_status(exc)
+            if status is None:
+                raise
+            logger.warning("Skipped rename: HTTP %s: %r", status, rename.old_name)
+            result.skipped.append(f"rename: HTTP {status}: {rename.old_name!r}")
+            continue
         logger.info(
             "Renamed %r -> %r (%.2fs)",
             rename.old_name,
@@ -284,7 +313,15 @@ def apply_cleanup_plan(
             result.created += 1
             continue
         started = time.monotonic()
-        create_label(service, create.brand)
+        try:
+            create_label(service, create.brand)
+        except HttpError as exc:
+            status = _skippable_status(exc)
+            if status is None:
+                raise
+            logger.warning("Skipped create: HTTP %s: %r", status, create.brand)
+            result.skipped.append(f"create: HTTP {status}: {create.brand!r}")
+            continue
         logger.info(
             "Created label %r (%.2fs)", create.brand, time.monotonic() - started
         )
@@ -296,7 +333,15 @@ def apply_cleanup_plan(
             result.skipped.append(f"delete: label not found: {delete.name!r}")
             continue
         started = time.monotonic()
-        delete_label(service, label_id)
+        try:
+            delete_label(service, label_id)
+        except HttpError as exc:
+            status = _skippable_status(exc)
+            if status is None:
+                raise
+            logger.warning("Skipped delete: HTTP %s: %r", status, delete.name)
+            result.skipped.append(f"delete: HTTP {status}: {delete.name!r}")
+            continue
         logger.info("Deleted label %r (%.2fs)", delete.name, time.monotonic() - started)
         result.deleted += 1
     return result

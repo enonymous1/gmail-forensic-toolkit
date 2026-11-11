@@ -11,6 +11,7 @@ from typer.testing import CliRunner
 import gmail_toolkit.labels_cleanup as cleanup
 from gmail_toolkit.cli.main import app
 from tests.conftest import FakeService
+from tests.test_gmail_api import _http_error
 
 runner = CliRunner()
 
@@ -190,7 +191,9 @@ def test_cleanup_dry_run_renames_only(tmp_path: Path) -> None:
     assert "Dry run — no API calls were made." in result.output
 
 
-def _fake_service() -> FakeService:
+def _fake_service(
+    call_errors: dict[str, Exception] | None = None,
+) -> FakeService:
     return FakeService(
         labels=[
             {"id": "L1", "name": "A News <a@example.com>"},
@@ -198,6 +201,7 @@ def _fake_service() -> FakeService:
             {"id": "L3", "name": "B Two <b2@example.com>"},
             {"id": "L4", "name": "C News <c@example.com>"},
         ],
+        label_call_errors=call_errors,
     )
 
 
@@ -313,3 +317,81 @@ def test_cleanup_apply_logs_skipped_labels(
     assert "Skipped delete: label not found: 'B One <b1@example.com>'" in content
     assert "Skipped delete: label not found: 'B Two <b2@example.com>'" in content
     assert "Skipped delete: label not found: 'C News <c@example.com>'" in content
+
+
+def test_cleanup_apply_skips_failed_delete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A delete Gmail refuses (HTTP 400) is skipped; the run continues.
+
+    Regression test for the 2026-11-11 live run, which died on
+    ``labels.delete`` returning 400 failedPrecondition for a plain
+    user label no filter referenced. One bad label must not abort
+    the other four thousand.
+    """
+    review = _review_dir(tmp_path)
+    service = _fake_service({"delete:L3": _http_error(400)})
+    monkeypatch.setattr("gmail_toolkit.cli.labels.get_gmail_service", lambda: service)
+    log_path = tmp_path / "api.log"
+    result = runner.invoke(
+        app,
+        [
+            "--log-file",
+            str(log_path),
+            "labels",
+            "cleanup",
+            "--review-dir",
+            str(review),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert service.labels_api.deleted == ["L2", "L4"]
+    assert "1 renamed, 2 deleted, 1 created." in result.output
+    assert "1 skipped" in result.output
+    assert "HTTP 400" in result.output
+    content = log_path.read_text(encoding="utf-8")
+    assert "Skipped delete: HTTP 400: 'B Two <b2@example.com>'" in content
+
+
+def test_cleanup_apply_failed_delete_other_status_aborts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 500 on a delete still aborts: that is environmental, not the label."""
+    review = _review_dir(tmp_path)
+    service = _fake_service({"delete:L3": _http_error(500)})
+    monkeypatch.setattr("gmail_toolkit.cli.labels.get_gmail_service", lambda: service)
+    result = runner.invoke(app, ["labels", "cleanup", "--review-dir", str(review)])
+    assert result.exit_code != 0
+    assert service.labels_api.deleted == ["L2"]
+
+
+def test_cleanup_apply_skips_failed_create(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A create Gmail refuses (HTTP 400) is skipped; deletes still run."""
+    review = _review_dir(tmp_path)
+    service = _fake_service({"create:B": _http_error(400)})
+    monkeypatch.setattr("gmail_toolkit.cli.labels.get_gmail_service", lambda: service)
+    result = runner.invoke(app, ["labels", "cleanup", "--review-dir", str(review)])
+    assert result.exit_code == 0, result.output
+    assert service.labels_api.created == []
+    assert service.labels_api.deleted == ["L2", "L3", "L4"]
+    assert "1 renamed, 3 deleted, 0 created." in result.output
+    assert "1 skipped" in result.output
+    assert "HTTP 400" in result.output
+
+
+def test_cleanup_apply_skips_failed_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rename Gmail refuses (HTTP 400) is skipped; the rest still runs."""
+    review = _review_dir(tmp_path)
+    service = _fake_service({"patch:L1": _http_error(400)})
+    monkeypatch.setattr("gmail_toolkit.cli.labels.get_gmail_service", lambda: service)
+    result = runner.invoke(app, ["labels", "cleanup", "--review-dir", str(review)])
+    assert result.exit_code == 0, result.output
+    assert service.labels_api.patched == []
+    assert service.labels_api.deleted == ["L2", "L3", "L4"]
+    assert "0 renamed, 3 deleted, 1 created." in result.output
+    assert "1 skipped" in result.output
+    assert "HTTP 400" in result.output

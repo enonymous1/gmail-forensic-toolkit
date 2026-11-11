@@ -65,7 +65,9 @@ What it does, in one line each:
   creates and no deletes. `labels cleanup --plan-output <file.csv>`
   writes the full plan to a CSV (one row per operation: old label,
   new label, message count) so the changes can be reviewed before
-  an apply; with `--renames-only` it lists just the renames.
+  an apply; with `--renames-only` it lists just the renames. A
+  label Gmail refuses with HTTP 400 or 404 is skipped with a note
+  and the run continues, so one bad label cannot abort the rest.
   Re-point the filters to the brand labels first, or new
   mail re-creates the per-sender label.
 - **Filters** — export the Gmail filter list. `filters list` writes the

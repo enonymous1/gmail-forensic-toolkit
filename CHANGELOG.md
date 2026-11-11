@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.46.0 — 2026-11-10
+
+- **`labels cleanup --plan-output <file.csv>`.** The dry run
+  printed only the plan totals; now the full plan can be written
+  to a CSV for review before an apply — one row per operation
+  (``operation``, ``brand``, ``old_label``, ``new_label``,
+  ``messages``). It is written in a dry run and before a live
+  apply, and it only lists the legs that will run, so with
+  `--renames-only` it lists just the 831 renames (old per-sender
+  label, new brand name, message count each).
+
 ## 2.45.0 — 2026-11-10
 
 - **Live API call logging + `--log-file`.** Every live Gmail API

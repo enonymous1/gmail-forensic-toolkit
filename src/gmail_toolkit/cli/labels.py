@@ -321,6 +321,17 @@ def cleanup(
             "name."
         ),
     ),
+    plan_output: Path | None = typer.Option(
+        None,
+        "--plan-output",
+        help=(
+            "Write the full plan to this CSV (one row per operation: "
+            "old label, new label, message count) so the changes can "
+            "be reviewed before an apply. Written in a dry run and "
+            "before a live apply, and it only lists the legs that "
+            "will run — with --renames-only, just the renames."
+        ),
+    ),
 ) -> None:
     """Clean up labels to one per brand, from the review CSVs.
 
@@ -336,12 +347,16 @@ def cleanup(
         apply_cleanup_plan,
         build_cleanup_plan,
         plan_summary,
+        write_plan_csv,
     )
 
     try:
         plan = build_cleanup_plan(review_dir)
     except FileNotFoundError as exc:
         raise typer.BadParameter(str(exc)) from exc
+    if plan_output is not None:
+        written = write_plan_csv(plan, plan_output, renames_only=renames_only)
+        typer.echo(f"Plan written to {written}")
     for line in plan_summary(plan, renames_only=renames_only):
         typer.echo(line)
     if dry_run:

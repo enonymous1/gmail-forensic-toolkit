@@ -136,6 +136,62 @@ def build_cleanup_plan(review_dir: Path) -> CleanupPlan:
     return plan
 
 
+def write_plan_csv(
+    plan: CleanupPlan, path: Path, *, renames_only: bool = False
+) -> Path:
+    """Write the plan to a CSV for review before an apply.
+
+    One row per operation, in the order the plan runs them: renames,
+    then deletes, then creates. Columns are ``operation``, ``brand``,
+    ``old_label``, ``new_label``, ``messages`` — a rename's
+    ``new_label`` is the brand name, a delete's ``new_label`` is
+    empty, a create's ``old_label`` and ``messages`` are empty. With
+    ``renames_only`` set, only the rename rows are written. The
+    parent directory is created when needed. Returns the path
+    written.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=["operation", "brand", "old_label", "new_label", "messages"],
+        )
+        writer.writeheader()
+        for rename in plan.renames:
+            writer.writerow(
+                {
+                    "operation": "rename",
+                    "brand": rename.brand,
+                    "old_label": rename.old_name,
+                    "new_label": rename.brand,
+                    "messages": rename.messages,
+                }
+            )
+        if renames_only:
+            return path
+        for delete in plan.deletes:
+            writer.writerow(
+                {
+                    "operation": "delete",
+                    "brand": delete.brand,
+                    "old_label": delete.name,
+                    "new_label": "",
+                    "messages": delete.messages,
+                }
+            )
+        for create in plan.creates:
+            writer.writerow(
+                {
+                    "operation": "create",
+                    "brand": create.brand,
+                    "old_label": "",
+                    "new_label": create.brand,
+                    "messages": "",
+                }
+            )
+    return path
+
+
 def plan_summary(plan: CleanupPlan, *, renames_only: bool = False) -> list[str]:
     """The dry-run plan as printable lines (no API calls).
 

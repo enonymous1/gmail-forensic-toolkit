@@ -62,7 +62,11 @@ What it does, in one line each:
   messages module's job. `labels cleanup --renames-only` runs just
   the rename leg (one PATCH per label, the messages keep the label
   under its new name) — the least-damaging leg first, with no
-  creates and no deletes. Re-point the filters to the brand labels first, or new
+  creates and no deletes. `labels cleanup --plan-output <file.csv>`
+  writes the full plan to a CSV (one row per operation: old label,
+  new label, message count) so the changes can be reviewed before
+  an apply; with `--renames-only` it lists just the renames.
+  Re-point the filters to the brand labels first, or new
   mail re-creates the per-sender label.
 - **Filters** — export the Gmail filter list. `filters list` writes the
   live response to `exports/filters/filters.json`; each entry carries a

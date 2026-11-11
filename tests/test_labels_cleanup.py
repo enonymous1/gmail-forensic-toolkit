@@ -65,6 +65,92 @@ def test_build_cleanup_plan_missing_csv(tmp_path: Path) -> None:
         cleanup.build_cleanup_plan(tmp_path / "no-such-dir")
 
 
+def test_write_plan_csv_full(tmp_path: Path) -> None:
+    plan = cleanup.build_cleanup_plan(_review_dir(tmp_path))
+    path = tmp_path / "plan.csv"
+    assert cleanup.write_plan_csv(plan, path) == path
+    rows = list(csv.DictReader(path.open(newline="", encoding="utf-8")))
+    assert rows == [
+        {
+            "operation": "rename",
+            "brand": "A",
+            "old_label": "A News <a@example.com>",
+            "new_label": "A",
+            "messages": "10",
+        },
+        {
+            "operation": "delete",
+            "brand": "B",
+            "old_label": "B One <b1@example.com>",
+            "new_label": "",
+            "messages": "600",
+        },
+        {
+            "operation": "delete",
+            "brand": "B",
+            "old_label": "B Two <b2@example.com>",
+            "new_label": "",
+            "messages": "5",
+        },
+        {
+            "operation": "delete",
+            "brand": "C",
+            "old_label": "C News <c@example.com>",
+            "new_label": "",
+            "messages": "3",
+        },
+        {
+            "operation": "create",
+            "brand": "B",
+            "old_label": "",
+            "new_label": "B",
+            "messages": "",
+        },
+    ]
+
+
+def test_write_plan_csv_renames_only(tmp_path: Path) -> None:
+    plan = cleanup.build_cleanup_plan(_review_dir(tmp_path))
+    path = tmp_path / "renames.csv"
+    cleanup.write_plan_csv(plan, path, renames_only=True)
+    rows = list(csv.DictReader(path.open(newline="", encoding="utf-8")))
+    assert rows == [
+        {
+            "operation": "rename",
+            "brand": "A",
+            "old_label": "A News <a@example.com>",
+            "new_label": "A",
+            "messages": "10",
+        },
+    ]
+
+
+def test_cleanup_dry_run_writes_plan_csv(tmp_path: Path) -> None:
+    review = _review_dir(tmp_path)
+    plan_path = tmp_path / "cleanup-plan.csv"
+    result = runner.invoke(
+        app,
+        [
+            "labels",
+            "cleanup",
+            "--review-dir",
+            str(review),
+            "--dry-run",
+            "--renames-only",
+            "--plan-output",
+            str(plan_path),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert f"Plan written to {plan_path}" in result.output
+    assert "Dry run — no API calls were made." in result.output
+    rows = list(csv.DictReader(plan_path.open(newline="", encoding="utf-8")))
+    assert len(rows) == 1
+    assert rows[0]["operation"] == "rename"
+    assert rows[0]["old_label"] == "A News <a@example.com>"
+    assert rows[0]["new_label"] == "A"
+
+
 def test_cleanup_dry_run(tmp_path: Path) -> None:
     review = _review_dir(tmp_path)
     result = runner.invoke(

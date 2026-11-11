@@ -72,18 +72,32 @@ def _callback(
     )
     if log_file is not None:
         # The file is the durable review record: it always gets DEBUG,
-        # even when stderr stays at WARNING (no --verbose). The root
-        # logger must be at DEBUG so records reach the file handler;
-        # the stderr handler's own level still gates what prints.
+        # even when stderr stays at WARNING (no --verbose). Two guards
+        # keep third-party debug noise out of both outputs. First, the
+        # stderr handler's level is set explicitly: basicConfig leaves
+        # it at NOTSET, so dropping the root level to DEBUG would
+        # otherwise flood the terminal with urllib3 connection lines.
+        # Second, the file handler hangs off the ``gmail_toolkit``
+        # logger, not the root, so the file carries toolkit records
+        # only — never library chatter.
+        root = logging.getLogger()
+        root.setLevel(logging.DEBUG)
+        for handler in root.handlers:
+            if isinstance(handler, logging.StreamHandler) and not isinstance(
+                handler, logging.FileHandler
+            ):
+                handler.setLevel(logging.DEBUG if verbose else logging.WARNING)
+        for noisy in ("urllib3", "googleapiclient", "httplib2"):
+            logging.getLogger(noisy).setLevel(logging.WARNING)
         log_file.parent.mkdir(parents=True, exist_ok=True)
         file_handler = logging.FileHandler(log_file, mode="a", encoding="utf-8")
         file_handler.setLevel(logging.DEBUG)
         file_handler.setFormatter(
             logging.Formatter("%(levelname)s %(name)s: %(message)s")
         )
-        root = logging.getLogger()
-        root.setLevel(logging.DEBUG)
-        root.addHandler(file_handler)
+        toolkit_logger = logging.getLogger("gmail_toolkit")
+        toolkit_logger.setLevel(logging.DEBUG)
+        toolkit_logger.addHandler(file_handler)
 
 
 app.add_typer(scrape_senders.app, name="scrape")

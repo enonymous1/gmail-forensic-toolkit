@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.46.1 — 2026-11-10
+
+- **Fix: the live renames run crashed before renaming anything.**
+  `list_labels` routed through the shared pagination helper, which
+  passed `pageToken` — but `labels.list` takes no `pageToken` (the
+  discovery doc lists only `userId`, and the response carries no
+  `nextPageToken`), so the real client raised `TypeError` on the
+  first live call to it. `list_labels` is now a single call, like
+  `list_filters`. The test fake's labels list is now strict about
+  kwargs, the way the real client is, so this class of bug fails
+  in tests instead of live. No labels were changed by the crashed
+  run — it failed while resolving names to IDs, before any rename.
+- **Fix: `--log-file` flooded the terminal with urllib3 DEBUG
+  lines.** Dropping the root logger to DEBUG opened the stderr
+  handler to every library's debug records. The stderr handler's
+  level is now set explicitly (WARNING unless `--verbose`), and
+  the file handler hangs off the `gmail_toolkit` logger only, so
+  the log file carries toolkit records and never library chatter.
+
 ## 2.46.0 — 2026-11-10
 
 - **`labels cleanup --plan-output <file.csv>`.** The dry run

@@ -160,6 +160,35 @@ def test_list_filters_logs_operation_name(caplog):
     )
 
 
+def test_list_labels_returns_all_without_page_token():
+    """labels.list takes no pageToken (discovery doc lists only userId).
+
+    Regression test for the 2.46.0 live crash: list_labels routed
+    through the pagination helper, which passed pageToken, and the
+    real client raised TypeError — while the lenient fake passed.
+    """
+    from gmail_toolkit.gmail_api import list_labels
+
+    service = FakeService(labels=[{"id": "L1", "name": "A"}, {"id": "L2", "name": "B"}])
+    assert list_labels(service) == [
+        {"id": "L1", "name": "A"},
+        {"id": "L2", "name": "B"},
+    ]
+
+
+def test_list_labels_logs_operation_name(caplog):
+    """The labels list wrapper logs under its Gmail method name."""
+    caplog.set_level(logging.DEBUG, logger="gmail_toolkit.gmail_api")
+    from gmail_toolkit.gmail_api import list_labels
+
+    service = FakeService(labels=[{"id": "L1", "name": "A"}])
+    assert list_labels(service) == [{"id": "L1", "name": "A"}]
+    assert any(
+        "labels.list" in record.getMessage() and "succeeded" in record.getMessage()
+        for record in caplog.records
+    )
+
+
 def test_get_or_create_label_reuses_existing_and_creates_missing():
     service = FakeService(labels=[{"id": "label-1", "name": "Archive-Brands/X"}])
     assert get_or_create_label(service, "archive-brands/x") == "label-1"

@@ -118,6 +118,15 @@ class FakeLabels:
         self.patched: list[dict[str, Any]] = []
 
     def list(self, **kwargs: Any) -> _Request:
+        # Strict like the real client: googleapiclient validates kwargs
+        # against the discovery doc, and labels.list takes only userId
+        # (no pageToken, no pagination). A caller passing pageToken
+        # must fail here, the way it fails live, not silently pass.
+        unexpected = sorted(set(kwargs) - {"userId"})
+        if unexpected:
+            raise TypeError(
+                "Got an unexpected keyword argument " + ", ".join(unexpected)
+            )
         return _Request({"labels": self.labels})
 
     def get(self, **kwargs: Any) -> _Request:

@@ -388,31 +388,28 @@ def batch_get_message_metadata(
     return responses
 
 
-def _get_label_page(
-    service: GmailService, _request_size: int, page_token: str | None
-) -> Any:
-    # The labels list takes no page size; the parameter only exists so this
-    # fits the shared pagination helper's fetch signature.
-    return service.users().labels().list(userId="me", pageToken=page_token).execute()
-
-
 def list_labels(
     service: GmailService, settings: Settings | None = None
 ) -> list[dict[str, Any]]:
-    """Return every label, following every page of the list response.
+    """Return every label, retrying transient failures.
 
-    The list response carries only each label's ``id`` and ``name``; use
-    :func:`get_label` for the full detail (counts, visibility, colour).
+    The response carries a single ``labels`` array (no pagination:
+    ``labels.list`` takes no ``pageToken`` and the response carries
+    no ``nextPageToken``). The list response carries only each
+    label's ``id`` and ``name``; use :func:`get_label` for the full
+    detail (counts, visibility, colour).
     """
-    labels: list[dict[str, Any]] = []
-    for page in iter_pages(
-        partial(_get_label_page, service),
-        "labels",
+    response = execute_with_retry(
+        partial(_list_labels, service),
         settings=settings,
         operation="labels.list",
-    ):
-        labels.extend(page)
-    return labels
+    )
+    labels = response.get("labels", []) if isinstance(response, dict) else []
+    return [entry for entry in labels if isinstance(entry, dict)]
+
+
+def _list_labels(service: GmailService) -> Any:
+    return service.users().labels().list(userId="me").execute()
 
 
 def _fetch_label(service: GmailService, label_id: str) -> Any:

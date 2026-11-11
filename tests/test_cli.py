@@ -24,7 +24,7 @@ def test_cli_help_and_version():
     assert runner.invoke(app, ["scrape", "--help"]).exit_code == 0
     result = runner.invoke(app, ["--version"])
     assert result.exit_code == 0
-    assert "gmail-toolkit 2.46.0" in result.output
+    assert "gmail-toolkit 2.46.1" in result.output
 
 
 def test_log_file_records_api_calls(monkeypatch, tmp_path):
@@ -55,6 +55,52 @@ def test_log_file_records_api_calls(monkeypatch, tmp_path):
     content = log_path.read_text(encoding="utf-8")
     assert "settings.filters.list" in content
     assert "succeeded" in content
+
+
+def test_log_file_keeps_library_noise_out(monkeypatch, tmp_path):
+    """--log-file without --verbose keeps urllib3 DEBUG out of both outputs.
+
+    Regression test for the 2.46.0 live run, where the log-file setup
+    dropped the root logger to DEBUG and the terminal filled with
+    urllib3 connection lines. The file carries toolkit records only.
+    """
+    import logging
+
+    from gmail_toolkit.cli import filters as filters_module
+
+    service = FakeService(filters=[{"id": "f1", "criteria": {}, "action": {}}])
+    filters_obj = service.settings_api._filters
+    orig_list = filters_obj.list
+
+    def noisy_list(**kwargs):
+        logging.getLogger("urllib3.connectionpool").debug(
+            "Starting new HTTPS connection (1): oauth2.googleapis.com:443"
+        )
+        return orig_list(**kwargs)
+
+    filters_obj.list = noisy_list
+    monkeypatch.setattr(filters_module, "get_gmail_service", lambda: service)
+    log_path = tmp_path / "api.log"
+    output = tmp_path / "filters.json"
+    with monkeypatch.context() as patch:
+        patch.chdir(tmp_path)
+        result = runner.invoke(
+            app,
+            [
+                "--log-file",
+                str(log_path),
+                "filters",
+                "list",
+                "--output",
+                str(output),
+            ],
+        )
+    assert result.exit_code == 0, result.output
+    content = log_path.read_text(encoding="utf-8")
+    assert "settings.filters.list" in content
+    assert "urllib3" not in content
+    assert "Starting new HTTPS connection" not in content
+    assert "Starting new HTTPS connection" not in result.output
 
 
 def test_scrape_writes_sorted_csv(monkeypatch, tmp_path, fake_service):

@@ -322,6 +322,21 @@ class RelabelResult:
     skipped: list[str] = field(default_factory=list)
 
 
+def _live_label_ids(service: GmailService) -> dict[str, str]:
+    """Live label name -> id, keyed casefolded.
+
+    Gmail treats label names as case-insensitive for uniqueness: a
+    label can exist live as "USPS" while the plan names the brand
+    "Usps" (the filter import reused the existing casing). An
+    exact-name lookup misses it and the create then fails 409.
+    """
+    return {
+        str(item.get("name", "")).casefold(): str(item.get("id", ""))
+        for item in list_labels(service)
+        if item.get("id")
+    }
+
+
 def _archive_cutoff(exports_dir: Path, archive_since: str | None) -> str | None:
     """``after:`` date for the archive check, or None to skip it.
 
@@ -362,15 +377,12 @@ def apply_relabel_plan(
     from .cli.archive_sender import archive_message_ids
 
     result = RelabelResult()
-    # One list call resolves every name to an ID.
-    live = {
-        str(item.get("name", "")): str(item.get("id", ""))
-        for item in list_labels(service)
-        if item.get("id")
-    }
+    # One list call resolves every name to an ID (case-insensitive:
+    # see _live_label_ids).
+    live = _live_label_ids(service)
     remove_ids: list[str] = []
     for name in plan.remove_labels:
-        label_id = live.get(name)
+        label_id = live.get(name.casefold())
         if label_id is None:
             logger.warning("Skipped remove label: label not found: %r", name)
             result.skipped.append(f"remove label: label not found: {name!r}")
@@ -387,30 +399,51 @@ def apply_relabel_plan(
         logger.warning(note)
         result.skipped.append(note)
     for op in plan.senders:
-        brand_id = live.get(op.brand)
+        brand_id = live.get(op.brand.casefold())
         if brand_id is None:
             started = time.monotonic()
             try:
                 brand_id = create_label(service, op.brand)
             except HttpError as exc:
                 status = _skippable_status(exc)
-                if status is None:
+                raw_status = getattr(getattr(exc, "resp", None), "status", None)
+                if raw_status == 409:
+                    # The label exists under a different casing (or was
+                    # created between the list and this call). Re-list
+                    # and look again before giving up on the sender.
+                    live = _live_label_ids(service)
+                    brand_id = live.get(op.brand.casefold())
+                    if brand_id is not None:
+                        logger.info("Brand label %r already exists, reused", op.brand)
+                    else:
+                        logger.warning(
+                            "Skipped sender %r: brand label HTTP 409: %r",
+                            op.sender,
+                            op.brand,
+                        )
+                        result.skipped.append(
+                            f"sender {op.sender!r}: brand label HTTP 409: {op.brand!r}"
+                        )
+                        continue
+                elif status is None:
                     raise
-                logger.warning(
-                    "Skipped sender %r: brand label HTTP %s: %r",
-                    op.sender,
-                    status,
-                    op.brand,
+                else:
+                    logger.warning(
+                        "Skipped sender %r: brand label HTTP %s: %r",
+                        op.sender,
+                        status,
+                        op.brand,
+                    )
+                    result.skipped.append(
+                        f"sender {op.sender!r}: brand label HTTP {status}: {op.brand!r}"
+                    )
+                    continue
+            else:
+                live[op.brand.casefold()] = brand_id
+                logger.info(
+                    "Created label %r (%.2fs)", op.brand, time.monotonic() - started
                 )
-                result.skipped.append(
-                    f"sender {op.sender!r}: brand label HTTP {status}: {op.brand!r}"
-                )
-                continue
-            live[op.brand] = brand_id
-            logger.info(
-                "Created label %r (%.2fs)", op.brand, time.monotonic() - started
-            )
-            result.created += 1
+                result.created += 1
         started = time.monotonic()
         try:
             message_ids = list_message_ids(
@@ -463,7 +496,9 @@ def apply_relabel_plan(
         result.labeled += labeled_here
         result.senders += 1
         removed = ", ".join(
-            name for name in plan.remove_labels if live.get(name) in effective_remove
+            name
+            for name in plan.remove_labels
+            if live.get(name.casefold()) in effective_remove
         )
         if removed:
             logger.info(

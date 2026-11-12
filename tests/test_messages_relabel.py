@@ -242,6 +242,81 @@ def test_apply_relabel_labels_senders(tmp_path: Path) -> None:
     )
 
 
+def test_apply_relabel_reuses_case_variant_brand_label(tmp_path: Path) -> None:
+    plan = relabel.build_relabel_plan(
+        _review_dir(tmp_path), tmp_path, archive_check=False
+    )
+    # Live "b", plan brand "B": Gmail treats the names as one label.
+    service = FakeService(
+        labels=[
+            {"id": "L-b", "name": "b"},
+            {"id": "INBOX", "name": "INBOX"},
+        ],
+        pages_by_query=_pages(),
+    )
+    result = relabel.apply_relabel_plan(service, plan, exports_dir=tmp_path)
+    assert result.labeled == 3
+    assert result.created == 1  # only C; B reused as "b"
+    assert service.labels_api.created == [
+        {
+            "name": "C",
+            "labelListVisibility": "labelShow",
+            "messageListVisibility": "show",
+        }
+    ]
+    modify_calls = service.messages_api.batch_modify_calls
+    assert [call["body"]["addLabelIds"] for call in modify_calls] == [
+        ["L-b"],
+        ["L-b"],
+    ]
+
+
+def test_apply_relabel_create_409_relists_and_reuses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan = relabel.build_relabel_plan(
+        _review_dir(tmp_path), tmp_path, archive_check=False
+    )
+    # The label appears between the run's list and the create — the
+    # race the 409 path exists for.
+    lists = iter(
+        [
+            [],
+            [{"id": "L-B", "name": "B"}],
+        ]
+    )
+    monkeypatch.setattr(relabel, "list_labels", lambda service: next(lists))
+    service = _fake_service(label_call_errors={"create:B": _http_error(409)})
+    result = relabel.apply_relabel_plan(service, plan, exports_dir=tmp_path)
+    assert result.labeled == 3
+    assert result.created == 1  # only C; B reused after the 409
+    assert not any("brand label HTTP 409" in note for note in result.skipped)
+
+
+def test_apply_relabel_create_409_skips_sender(tmp_path: Path) -> None:
+    plan = relabel.build_relabel_plan(
+        _review_dir(tmp_path), tmp_path, archive_check=False
+    )
+    # B is absent live and the create conflicts: both B senders are
+    # skipped, the run continues, C is still created.
+    service = FakeService(
+        labels=[{"id": "INBOX", "name": "INBOX"}],
+        pages_by_query=_pages(),
+        label_call_errors={"create:B": _http_error(409)},
+    )
+    result = relabel.apply_relabel_plan(service, plan, exports_dir=tmp_path)
+    assert result.labeled == 0
+    assert result.created == 1
+    assert any(
+        "b1@example.com" in note and "brand label HTTP 409" in note
+        for note in result.skipped
+    )
+    assert any(
+        "b2@example.com" in note and "brand label HTTP 409" in note
+        for note in result.skipped
+    )
+
+
 def test_apply_relabel_skips_failed_list(tmp_path: Path) -> None:
     plan = relabel.build_relabel_plan(
         _review_dir(tmp_path), tmp_path, archive_check=False

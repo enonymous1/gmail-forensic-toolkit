@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.50.3 — 2026-11-12
+
+- **Case-insensitive brand lookup, and a 409 no longer aborts the
+  relabel.** Gmail treats label names as case-insensitive for
+  uniqueness, but the relabel looked the brand up by exact name —
+  so a brand live as "USPS" with the plan naming it "Usps" was
+  missed, and the create failed HTTP 409 "Label name exists or
+  conflicts", aborting the whole full run at the first such
+  sender. The live map is now keyed casefolded (the same rule
+  `get_or_create_label` already used — which is why the cleanup
+  never hit this), and a create that still 409s re-lists and
+  reuses the label when it is there, or skips that sender with a
+  note when it is not. A failed create never aborts the run now.
+
 ## 2.50.2 — 2026-11-12
 
 - **More detail in the relabel log.** Three lines, all from reviewing

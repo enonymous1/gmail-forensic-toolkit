@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from types import SimpleNamespace
 
@@ -20,6 +21,23 @@ from tests.conftest import FakeService, make_payload
 
 def _http_error(status: int) -> HttpError:
     return HttpError(SimpleNamespace(status=status, reason="error"), b"error")
+
+
+def _http_error_with_reason(status: int, reason: str) -> HttpError:
+    content = json.dumps(
+        {
+            "error": {
+                "details": [
+                    {
+                        "reason": reason,
+                        "domain": "usageLimits",
+                        "message": "Quota exceeded",
+                    }
+                ]
+            }
+        }
+    ).encode()
+    return HttpError(SimpleNamespace(status=status, reason="error"), content)
 
 
 def test_list_message_ids_pages_and_truncates():
@@ -61,6 +79,43 @@ def test_execute_with_retry_retries_transient_then_succeeds():
 
     assert execute_with_retry(flaky, sleep=lambda _seconds: None) == "ok"
     assert attempts["count"] == 3
+
+
+def test_execute_with_retry_retries_rate_limit_403_then_succeeds():
+    attempts = {"count": 0}
+
+    def flaky():
+        attempts["count"] += 1
+        if attempts["count"] < 2:
+            raise _http_error_with_reason(403, "rateLimitExceeded")
+        return "ok"
+
+    assert execute_with_retry(flaky, sleep=lambda _seconds: None) == "ok"
+    assert attempts["count"] == 2
+
+
+def test_execute_with_retry_does_not_retry_other_403():
+    attempts = {"count": 0}
+
+    def denied():
+        attempts["count"] += 1
+        raise _http_error_with_reason(403, "insufficientPermissions")
+
+    with pytest.raises(HttpError):
+        execute_with_retry(denied, sleep=lambda _seconds: None)
+    assert attempts["count"] == 1
+
+
+def test_execute_with_retry_does_not_retry_403_without_json_body():
+    attempts = {"count": 0}
+
+    def denied():
+        attempts["count"] += 1
+        raise _http_error(403)
+
+    with pytest.raises(HttpError):
+        execute_with_retry(denied, sleep=lambda _seconds: None)
+    assert attempts["count"] == 1
 
 
 def test_execute_with_retry_retries_socket_timeout_then_succeeds():
@@ -224,6 +279,16 @@ def test_batch_get_retries_failed_request_only() -> None:
     # m1 was fetched twice (failed once, retried); m2 only once, and
     # the results stay in request order.
     assert service.messages_api.get_calls == ["m1", "m2", "m1"]
+
+
+def test_batch_get_retries_rate_limit_403() -> None:
+    first = make_payload(message_id="m1", subject="First")
+    service = FakeService(
+        messages={"m1": first},
+        get_fail_once={"m1": _http_error_with_reason(403, "rateLimitExceeded")},
+    )
+    assert batch_get_messages(service, ["m1"]) == [first]
+    assert service.messages_api.get_calls == ["m1", "m1"]
 
 
 def test_batch_get_retry_exhaustion_raises(caplog) -> None:

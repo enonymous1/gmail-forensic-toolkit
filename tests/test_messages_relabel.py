@@ -17,7 +17,7 @@ from typer.testing import CliRunner
 import gmail_toolkit.messages_relabel as relabel
 from gmail_toolkit.cli.main import app
 from tests.conftest import FakeService, make_payload
-from tests.test_gmail_api import _http_error
+from tests.test_gmail_api import _http_error, _http_error_with_reason
 
 runner = CliRunner()
 
@@ -315,6 +315,23 @@ def test_apply_relabel_create_409_skips_sender(tmp_path: Path) -> None:
         "b2@example.com" in note and "brand label HTTP 409" in note
         for note in result.skipped
     )
+
+
+def test_apply_relabel_list_rate_limit_retried(tmp_path: Path) -> None:
+    plan = relabel.build_relabel_plan(
+        _review_dir(tmp_path), tmp_path, archive_check=False
+    )
+    # The live full-run abort: the first list for a sender 403s on
+    # quota, and the run died because 403 was never retried.
+    service = _fake_service(
+        list_fail_once={
+            "from:b1@example.com": _http_error_with_reason(403, "rateLimitExceeded")
+        }
+    )
+    result = relabel.apply_relabel_plan(service, plan, exports_dir=tmp_path)
+    assert result.senders == 3
+    assert result.labeled == 3
+    assert result.skipped == ["sender 'c@example.com': no live messages"]
 
 
 def test_apply_relabel_skips_failed_list(tmp_path: Path) -> None:

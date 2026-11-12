@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.50.4 — 2026-11-12
+
+- **A 403 that means "slow down" is retried.** Google returns quota
+  exhaustion as HTTP 403 `rateLimitExceeded`, not 429 — and the
+  retryer only retried 429/5xx, so the full relabel run died on the
+  first quota trip. `execute_with_retry` and the batch per-request
+  retry now treat a 403 carrying reason `rateLimitExceeded` or
+  `userRateLimitExceeded` (read from the error body) as retryable;
+  any other 403 — permissions, for example — still fails at once.
+  Observed live: the run labelled 569 senders (82,792 messages)
+  before the quota tripped — first in Slickdeals' archive check,
+  whose 172-message recent slice is a 1,720-unit burst, then on
+  the next sender's list call, which aborted the run.
+
 ## 2.50.3 — 2026-11-12
 
 - **Case-insensitive brand lookup, and a 409 no longer aborts the

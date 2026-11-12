@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import base64
 import http.client
+import json
 import logging
 import random
 import time
@@ -30,6 +31,27 @@ from .settings import DEFAULT_SETTINGS, Settings
 logger = logging.getLogger(__name__)
 
 RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
+
+# Reasons a 403 carries when it means "slow down" rather than
+# "no permission". Google returns quota exhaustion as HTTP 403, not
+# 429, so it must be detected from the error body, not the status.
+_RATE_LIMIT_REASONS = frozenset({"rateLimitExceeded", "userRateLimitExceeded"})
+
+
+def _rate_limit_error(exc: HttpError) -> bool:
+    """Whether *exc* is a 403 quota error (retryable) rather than a denial."""
+    if getattr(getattr(exc, "resp", None), "status", None) != 403:
+        return False
+    try:
+        payload = json.loads(exc.content or b"{}")
+    except (ValueError, TypeError):
+        return False
+    details = payload.get("error", {}).get("details", [])
+    return any(
+        isinstance(item, dict) and item.get("reason") in _RATE_LIMIT_REASONS
+        for item in details
+    )
+
 
 # A failed request that never reached the server (or never got an
 # answer back) is transient too: a socket timeout, a dropped
@@ -51,7 +73,7 @@ def _retryable_error(exc: Exception) -> bool:
     """Whether *exc* is worth retrying (same rule as execute_with_retry)."""
     if isinstance(exc, HttpError):
         status = getattr(getattr(exc, "resp", None), "status", None)
-        return status in RETRYABLE_STATUSES
+        return status in RETRYABLE_STATUSES or _rate_limit_error(exc)
     return isinstance(exc, _TRANSIENT_NETWORK_ERRORS)
 
 
@@ -103,7 +125,7 @@ def execute_with_retry(
             if isinstance(exc, HttpError):
                 status = getattr(exc, "resp", None)
                 status_code = getattr(status, "status", None)
-                retryable = status_code in RETRYABLE_STATUSES
+                retryable = status_code in RETRYABLE_STATUSES or _rate_limit_error(exc)
                 label = f"Gmail error {status_code}"
             else:
                 retryable = True

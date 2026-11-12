@@ -102,6 +102,7 @@ class FakeMessages:
         batch_modify_errors: dict[str, Exception] | None = None,
         get_errors: dict[str, Exception] | None = None,
         get_fail_once: dict[str, Exception] | None = None,
+        list_fail_once: dict[str, Exception] | None = None,
     ) -> None:
         self.pages = pages or {None: {"messages": []}}
         self.messages = messages or {}
@@ -114,6 +115,9 @@ class FakeMessages:
         # the first get, then the id is removed and later gets succeed.
         self.get_errors = get_errors or {}
         self.get_fail_once = dict(get_fail_once or {})
+        # list_fail_once fails the first list for the query, then the
+        # query is removed and later lists succeed.
+        self.list_fail_once = dict(list_fail_once or {})
         self.list_calls: list[dict[str, Any]] = []
         self.get_calls: list[str] = []
         self.batch_modify_calls: list[dict[str, Any]] = []
@@ -123,6 +127,9 @@ class FakeMessages:
         query = kwargs.get("q")
         if query in self.list_errors:
             return _Request(None, error=self.list_errors[query])
+        once = self.list_fail_once.pop(query, None)
+        if once is not None:
+            return _Request(None, error=once)
         query_pages = self.pages_by_query.get(query) if query else None
         if query_pages is not None:
             page = query_pages.get(kwargs.get("pageToken"))
@@ -348,6 +355,7 @@ class FakeService:
         batch_modify_errors: dict[str, Exception] | None = None,
         get_errors: dict[str, Exception] | None = None,
         get_fail_once: dict[str, Exception] | None = None,
+        list_fail_once: dict[str, Exception] | None = None,
     ) -> None:
         self.messages_api = FakeMessages(
             pages,
@@ -358,6 +366,7 @@ class FakeService:
             batch_modify_errors,
             get_errors,
             get_fail_once,
+            list_fail_once,
         )
         self.labels_api = FakeLabels(labels, label_details, label_call_errors)
         self.settings_api = FakeSettings(filters)

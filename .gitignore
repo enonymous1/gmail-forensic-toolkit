@@ -78,5 +78,8 @@ brands.json
 # The one-label-per-brand review (your labels/filters analysis) is
 # personal data; it lives in your working copy only, never committed.
 brand-label-review/
+# Per-run log files (one file per run under logs/); audit records,
+# not source.
+logs/
 # Ruff
 .ruff_cache/

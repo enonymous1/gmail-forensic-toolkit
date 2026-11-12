@@ -24,7 +24,7 @@ def test_cli_help_and_version():
     assert runner.invoke(app, ["scrape", "--help"]).exit_code == 0
     result = runner.invoke(app, ["--version"])
     assert result.exit_code == 0
-    assert "gmail-toolkit 2.48.0" in result.output
+    assert "gmail-toolkit 2.49.0" in result.output
 
 
 def test_log_file_records_api_calls(monkeypatch, tmp_path):
@@ -101,6 +101,153 @@ def test_log_file_keeps_library_noise_out(monkeypatch, tmp_path):
     assert "urllib3" not in content
     assert "Starting new HTTPS connection" not in content
     assert "Starting new HTTPS connection" not in result.output
+
+
+def test_log_file_has_run_header(monkeypatch, tmp_path):
+    """--log-file runs start with a header line naming the run."""
+    from gmail_toolkit.cli import filters as filters_module
+
+    monkeypatch.setattr(
+        filters_module,
+        "get_gmail_service",
+        lambda: FakeService(filters=[{"id": "f1", "criteria": {}, "action": {}}]),
+    )
+    log_path = tmp_path / "api.log"
+    output = tmp_path / "filters.json"
+    with monkeypatch.context() as patch:
+        patch.chdir(tmp_path)
+        result = runner.invoke(
+            app,
+            [
+                "--log-file",
+                str(log_path),
+                "filters",
+                "list",
+                "--output",
+                str(output),
+            ],
+        )
+    assert result.exit_code == 0, result.output
+    content = log_path.read_text(encoding="utf-8")
+    assert "Run started" in content
+    assert "version 2.49.0" in content
+
+
+def test_command_words():
+    """The command path is the leading non-option tokens, globals skipped."""
+    from gmail_toolkit.cli.main import _command_words
+
+    cases = [
+        (["labels", "cleanup"], ["labels", "cleanup"]),
+        (["--log-file", "api.log", "labels", "cleanup"], ["labels", "cleanup"]),
+        (["--log-file=api.log", "filters", "list"], ["filters", "list"]),
+        (["--verbose", "archive", "recent", "--limit", "1"], ["archive", "recent"]),
+        (["serve"], ["serve"]),
+        (["--version"], []),
+        ([], []),
+        (["labels", "cleanup", "--dry-run"], ["labels", "cleanup"]),
+    ]
+    for argv, expected in cases:
+        assert _command_words(argv) == expected, argv
+    assert _command_words(["--help"]) == []
+
+
+def _invoke_filters_list(monkeypatch, tmp_path):
+    """Invoke `filters list` with a fake service, cwd in tmp_path."""
+    import sys
+
+    from gmail_toolkit.cli import filters as filters_module
+
+    monkeypatch.setattr(
+        filters_module,
+        "get_gmail_service",
+        lambda: FakeService(filters=[{"id": "f1", "criteria": {}, "action": {}}]),
+    )
+    output = tmp_path / "filters.json"
+    monkeypatch.setattr(
+        sys, "argv", ["gmail-toolkit", "filters", "list", "--output", str(output)]
+    )
+    with monkeypatch.context() as patch:
+        patch.chdir(tmp_path)
+        return runner.invoke(app, ["filters", "list", "--output", str(output)])
+
+
+def test_auto_log_file_created_per_run(monkeypatch, tmp_path):
+    """Without --log-file, a run writes its own file under logs/."""
+    import re
+
+    monkeypatch.setenv("GMAIL_AUTO_LOG", "1")
+    result = _invoke_filters_list(monkeypatch, tmp_path)
+    assert result.exit_code == 0, result.output
+    logs_dir = tmp_path / "logs"
+    assert logs_dir.is_dir()
+    files = list(logs_dir.iterdir())
+    assert len(files) == 1
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}-\d{6}-filters-list\.log", files[0].name)
+    content = files[0].read_text(encoding="utf-8")
+    assert "Run started" in content
+    assert "version 2.49.0" in content
+    assert "settings.filters.list" in content
+    assert "Logging to logs/" in result.output
+
+
+def test_auto_log_disabled_by_env(monkeypatch, tmp_path):
+    """GMAIL_AUTO_LOG=0 means no automatic log file."""
+    monkeypatch.setenv("GMAIL_AUTO_LOG", "0")
+    result = _invoke_filters_list(monkeypatch, tmp_path)
+    assert result.exit_code == 0, result.output
+    assert not (tmp_path / "logs").exists()
+    assert "Logging to" not in result.output
+
+
+def test_log_file_overrides_auto_log(monkeypatch, tmp_path):
+    """--log-file wins over the automatic per-run file."""
+    import sys
+
+    from gmail_toolkit.cli import filters as filters_module
+
+    monkeypatch.setenv("GMAIL_AUTO_LOG", "1")
+    monkeypatch.setattr(
+        filters_module,
+        "get_gmail_service",
+        lambda: FakeService(filters=[{"id": "f1", "criteria": {}, "action": {}}]),
+    )
+    log_path = tmp_path / "custom.log"
+    output = tmp_path / "filters.json"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["gmail-toolkit", "--log-file", str(log_path), "filters", "list"],
+    )
+    with monkeypatch.context() as patch:
+        patch.chdir(tmp_path)
+        result = runner.invoke(
+            app,
+            [
+                "--log-file",
+                str(log_path),
+                "filters",
+                "list",
+                "--output",
+                str(output),
+            ],
+        )
+    assert result.exit_code == 0, result.output
+    assert log_path.is_file()
+    assert not (tmp_path / "logs").exists()
+
+
+def test_no_auto_log_without_subcommand(monkeypatch, tmp_path):
+    """A bare invocation (usage error) leaves no log file behind."""
+    import sys
+
+    monkeypatch.setenv("GMAIL_AUTO_LOG", "1")
+    monkeypatch.setattr(sys, "argv", ["gmail-toolkit"])
+    with monkeypatch.context() as patch:
+        patch.chdir(tmp_path)
+        result = runner.invoke(app, [])
+    assert result.exit_code == 2, result.output
+    assert not (tmp_path / "logs").exists()
 
 
 def test_scrape_writes_sorted_csv(monkeypatch, tmp_path, fake_service):

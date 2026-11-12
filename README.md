@@ -877,7 +877,13 @@ audit trail of what actually changed, not just a list of calls.
 Pass `--log-file <path>` before the subcommand
 (`gmail-toolkit --log-file api.log labels cleanup --renames-only`)
 to write that record to a file as well as stderr — the file always
-gets the full DEBUG record, even without `--verbose`. API calls retry
+gets the full DEBUG record, even without `--verbose`. Without
+`--log-file`, each run writes its own file under `logs/` instead
+(`logs/<timestamp>-<command>.log`, one file per run, never mixed),
+and the CLI prints where it went; set `GMAIL_AUTO_LOG=0` to turn
+that off. Every log file starts with a header line naming the run
+(date, command, version), so even an appended `--log-file` stays
+attributable. API calls retry
 transient failures with backoff: a 429/5xx, and a network failure
 that never produced a response (socket timeout, dropped connection,
 TLS or DNS error, malformed HTTP response). A non-retryable 4xx is

@@ -8,6 +8,19 @@ from typing import Any
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _no_auto_log(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Per-run log files stay off for the suite.
+
+    The CLI writes one log file per run under logs/ unless
+    GMAIL_AUTO_LOG=0, and the tests invoke real CLI commands from
+    the repo root — without this, every CLI test would leave a file
+    behind. Tests for the auto-log behaviour itself set the variable
+    back to "1" and chdir into a tmp dir.
+    """
+    monkeypatch.setenv("GMAIL_AUTO_LOG", "0")
+
+
 def encode_body(text: str) -> str:
     return base64.urlsafe_b64encode(text.encode("utf-8")).decode("ascii")
 

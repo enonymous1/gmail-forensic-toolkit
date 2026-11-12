@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.49.0 — 2026-11-11
+
+- **One log file per run, under `logs/`.** `--log-file` appends
+  to a single file, so after a few runs nobody could tell which
+  lines belonged to which run — the 2026-11-11 delete-leg
+  diagnosis had to reconstruct the runs by counting API calls
+  (the file held the Nov 10 renames plus both delete-leg runs).
+  Every run now writes its own file automatically,
+  `logs/<timestamp>-<command>.log` (local time, seconds
+  included), and the CLI prints where it went. `--log-file`
+  still overrides to an explicit path, and `GMAIL_AUTO_LOG=0`
+  turns the automatic files off. Every log file — automatic or
+  explicit — starts with a header line (date, command, version),
+  so even an appended `--log-file` stays attributable. `logs/`
+  is gitignored.
+
 ## 2.48.0 — 2026-11-11
 
 - **A refused label no longer aborts `labels cleanup`.** The

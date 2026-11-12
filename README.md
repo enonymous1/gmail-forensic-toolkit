@@ -913,7 +913,12 @@ runs tripped at ~3,000/min, so the budget sits below the observed
 trip point rather than at the documented limit. The pacer only
 sees this process's calls; your phone and the web UI share the same
 bucket, which is why the budget sits below the limit. Set
-`GMAIL_QUOTA_UNITS_PER_MINUTE` to change the budget.
+`GMAIL_QUOTA_UNITS_PER_MINUTE` to change the budget. A quota
+refusal is retried after a full 60 seconds, not the usual
+doubling backoff — the minute's allowance is spent, and a retry
+a second later lands in the same spent minute — and batch
+fetches run 25 messages at a time, so no single batch call is a
+500-unit burst.
 
 Project layout:
 

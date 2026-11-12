@@ -20,7 +20,13 @@ class Settings:
     gmail_page_size: int = 500
     calendar_page_size: int = 250
     batch_modify_chunk_size: int = 1000
-    batch_request_size: int = 100
+    # Batch fetches run 25 messages at a time, so no single batch
+    # call is a 500-unit burst: the archive check's recent slice
+    # arrives in small chunks the quota pacer can space, instead of
+    # draining the minute's allowance in seconds (observed live
+    # 2026-11-12: a 207-message slice refused 23 of its first 100
+    # sub-requests at once).
+    batch_request_size: int = 25
     max_attempts: int = 3
     retry_base_delay_seconds: float = 1.0
     # Quota pacing: the per-minute budget this process holds itself

@@ -37,6 +37,14 @@ RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
 # 429, so it must be detected from the error body, not the status.
 _RATE_LIMIT_REASONS = frozenset({"rateLimitExceeded", "userRateLimitExceeded"})
 
+# Wait before retrying a quota refusal. A quota error means the
+# minute's allowance is spent, and the doubling backoff (1s, 2s)
+# retries inside the same spent minute and fails again — observed
+# live 2026-11-12, three attempts in 5s, all refused. A full minute
+# guarantees a fresh window under both fixed-window and rolling
+# enforcement.
+_QUOTA_RETRY_DELAY_SECONDS = 60.0
+
 # Quota cost of one call, by operation name (Google's published
 # costs: list/get 5, label writes 5, batchModify 50, filters list
 # 1). A batch call costs 5 per sub-request, so its cost is passed
@@ -257,15 +265,18 @@ def execute_with_retry(
                 retryable = True
                 label = f"network error {type(exc).__name__}"
             if retryable and attempt < max_attempts:
-                jittered = _backoff_delay(attempt, base_delay_seconds)
+                if isinstance(exc, HttpError) and _rate_limit_error(exc):
+                    delay = _QUOTA_RETRY_DELAY_SECONDS
+                else:
+                    delay = _backoff_delay(attempt, base_delay_seconds)
                 logger.warning(
                     "Transient %s; retrying in %.2fs (attempt %s/%s)",
                     label,
-                    jittered,
+                    delay,
                     attempt,
                     max_attempts,
                 )
-                sleep(jittered)
+                sleep(delay)
                 continue
             if operation:
                 logger.warning(
@@ -493,6 +504,7 @@ def _batch_fetch_in_order(
     ids: list[str],
     make_request: Callable[[str], Any],
     settings: Settings | None = None,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> list[Any]:
     """Fetch *ids* via batch requests, retrying the failed ones.
 
@@ -517,11 +529,14 @@ def _batch_fetch_in_order(
         )
         first_fatal: tuple[str, Exception] | None = None
         still_pending: list[str] = []
+        quota_hit = False
         for mid, (_response, exc) in zip(pending, pairs, strict=True):
             if exc is None:
                 results[mid] = _response
             elif _retryable_error(exc) and attempt < max_attempts:
                 still_pending.append(mid)
+                if isinstance(exc, HttpError) and _rate_limit_error(exc):
+                    quota_hit = True
             elif first_fatal is None:
                 first_fatal = (mid, exc)
         if first_fatal is not None:
@@ -534,7 +549,11 @@ def _batch_fetch_in_order(
             raise exc
         pending = still_pending
         if pending:
-            delay = _backoff_delay(attempt, base_delay)
+            delay = (
+                _QUOTA_RETRY_DELAY_SECONDS
+                if quota_hit
+                else _backoff_delay(attempt, base_delay)
+            )
             logger.warning(
                 "Transient batch error; retrying %d request(s) in %.2fs "
                 "(attempt %s/%s)",
@@ -543,7 +562,7 @@ def _batch_fetch_in_order(
                 attempt,
                 max_attempts,
             )
-            time.sleep(delay)
+            sleep(delay)
     return [results[mid] for mid in ids]
 
 
@@ -578,6 +597,7 @@ def batch_get_messages(
     message_ids: Iterable[str],
     message_format: str = "full",
     settings: Settings | None = None,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> list[Any]:
     """Fetch many messages with batch requests, in the given order.
 
@@ -595,6 +615,7 @@ def batch_get_messages(
         ids,
         lambda mid: _message_request(service, mid, message_format),
         settings,
+        sleep,
     )
 
 
@@ -603,6 +624,7 @@ def batch_get_message_metadata(
     message_ids: Iterable[str],
     metadata_headers: Iterable[str],
     settings: Settings | None = None,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> list[Any]:
     """Fetch many messages' metadata headers with batch requests, in order."""
     headers = list(metadata_headers)
@@ -612,6 +634,7 @@ def batch_get_message_metadata(
         ids,
         lambda mid: _metadata_request(service, mid, headers),
         settings,
+        sleep,
     )
 
 

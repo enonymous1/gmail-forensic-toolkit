@@ -323,12 +323,17 @@ def test_apply_relabel_create_409_skips_sender(tmp_path: Path) -> None:
     )
 
 
-def test_apply_relabel_list_rate_limit_retried(tmp_path: Path) -> None:
+def test_apply_relabel_list_rate_limit_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     plan = relabel.build_relabel_plan(
         _review_dir(tmp_path), tmp_path, archive_check=False
     )
     # The live full-run abort: the first list for a sender 403s on
-    # quota, and the run died because 403 was never retried.
+    # quota, and the run died because 403 was never retried. The
+    # quota retry waits a full minute in production; this test
+    # proves the retry, not the wait.
+    monkeypatch.setattr(gmail_api, "_QUOTA_RETRY_DELAY_SECONDS", 0.0)
     service = _fake_service(
         list_fail_once={
             "from:b1@example.com": _http_error_with_reason(403, "rateLimitExceeded")

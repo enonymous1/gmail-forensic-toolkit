@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.51.2 — 2026-11-12
+
+- **A quota refusal now waits out the minute, and batch fetches
+  run 25 at a time.** The 2.51.1 run proved both halves of the
+  previous fix and still died at Slickdeals: the pacer engaged
+  228 times (115s of waits) and the retry fired all 3 attempts —
+  but the backoff was 1.09s + 2.35s, and the bucket stayed empty
+  through it, so the batchModify failed after 3 attempts in 5s.
+  A quota 403 now sleeps a full 60s before retrying (a fresh
+  window under both fixed-window and rolling enforcement), in the
+  retry helper and in the batch-fetch retry, instead of the
+  doubling 1s/2s backoff. And `batch_request_size` drops 100 →
+  25, so no single batch call is a 500-unit burst: Slickdeals'
+  207-message archive slice arrives in small chunks the pacer
+  can space, instead of draining the minute's allowance in
+  seconds (23 of its first 100 sub-requests were refused at
+  once). The 2,400/min budget is unchanged — the sustained rate
+  was never the problem; the burst was.
+
 ## 2.51.1 — 2026-11-12
 
 - **The 403 rate-limit detector read the wrong key, and the

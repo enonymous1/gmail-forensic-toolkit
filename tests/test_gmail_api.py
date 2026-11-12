@@ -256,6 +256,23 @@ def test_execute_with_retry_retries_rate_limit_403_with_details_body():
     assert attempts["count"] == 2
 
 
+def test_execute_with_retry_quota_error_waits_a_minute() -> None:
+    attempts = {"count": 0}
+    slept: list[float] = []
+
+    def flaky():
+        attempts["count"] += 1
+        if attempts["count"] < 2:
+            raise _http_error_with_reason(403, "rateLimitExceeded")
+        return "ok"
+
+    assert (
+        execute_with_retry(flaky, sleep=lambda seconds: slept.append(seconds)) == "ok"
+    )
+    assert attempts["count"] == 2
+    assert slept == [60.0]
+
+
 def test_execute_with_retry_does_not_retry_other_403():
     attempts = {"count": 0}
 
@@ -449,8 +466,21 @@ def test_batch_get_retries_rate_limit_403() -> None:
         messages={"m1": first},
         get_fail_once={"m1": _http_error_with_reason(403, "rateLimitExceeded")},
     )
-    assert batch_get_messages(service, ["m1"]) == [first]
+    assert batch_get_messages(service, ["m1"], sleep=lambda _seconds: None) == [first]
     assert service.messages_api.get_calls == ["m1", "m1"]
+
+
+def test_batch_get_quota_error_waits_a_minute() -> None:
+    first = make_payload(message_id="m1", subject="First")
+    service = FakeService(
+        messages={"m1": first},
+        get_fail_once={"m1": _http_error_with_reason(403, "rateLimitExceeded")},
+    )
+    slept: list[float] = []
+    assert batch_get_messages(
+        service, ["m1"], sleep=lambda seconds: slept.append(seconds)
+    ) == [first]
+    assert slept == [60.0]
 
 
 def test_batch_get_retry_exhaustion_raises(caplog) -> None:

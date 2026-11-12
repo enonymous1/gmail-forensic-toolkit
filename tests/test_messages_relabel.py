@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import base64
 import csv
+import logging
 import re
 import sqlite3
 from pathlib import Path
 
 import pytest
+from _pytest.logging import LogCaptureFixture
 from googleapiclient.errors import HttpError
 from typer.testing import CliRunner
 
@@ -275,7 +277,9 @@ def test_apply_relabel_failed_modify_other_status_aborts(tmp_path: Path) -> None
         relabel.apply_relabel_plan(service, plan, exports_dir=tmp_path)
 
 
-def test_apply_relabel_removes_labels(tmp_path: Path) -> None:
+def test_apply_relabel_removes_labels(
+    tmp_path: Path, caplog: LogCaptureFixture
+) -> None:
     plan = relabel.build_relabel_plan(
         _review_dir(tmp_path),
         tmp_path,
@@ -283,8 +287,14 @@ def test_apply_relabel_removes_labels(tmp_path: Path) -> None:
         archive_check=False,
     )
     service = _fake_service()
+    caplog.set_level(logging.INFO, logger="gmail_toolkit.messages_relabel")
     result = relabel.apply_relabel_plan(service, plan, exports_dir=tmp_path)
     assert result.labeled == 3
+    assert any(
+        "Labeled 2 message(s) from 'b1@example.com' -> 'B', "
+        "removed INBOX, CATEGORY_PROMOTIONS" in record.message
+        for record in caplog.records
+    )
     for call in service.messages_api.batch_modify_calls:
         assert call["body"]["removeLabelIds"] == [
             "INBOX",
@@ -322,7 +332,7 @@ def _raw_b64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).decode("ascii").rstrip("=")
 
 
-def test_apply_relabel_archive_check(tmp_path: Path) -> None:
+def test_apply_relabel_archive_check(tmp_path: Path, caplog: LogCaptureFixture) -> None:
     plan = relabel.build_relabel_plan(
         _review_dir(tmp_path), tmp_path, archive_since="2026-11-09"
     )
@@ -345,17 +355,24 @@ def test_apply_relabel_archive_check(tmp_path: Path) -> None:
         raw_messages={"m9": _raw_b64(raw)},
     )
     exports = tmp_path / "exports"
+    caplog.set_level(logging.INFO, logger="gmail_toolkit.messages_relabel")
     result = relabel.apply_relabel_plan(
         service, plan, exports_dir=exports, save_eml=True
     )
     assert result.labeled == 3
     assert result.archived == 1
+    assert any(
+        "Archive check: 1 recent message(s) for 'b1@example.com'" in record.message
+        for record in caplog.records
+    )
     reports = list(exports.rglob("*.md"))
     assert len(reports) == 1
     assert list(exports.rglob("*.eml")) != []
 
 
-def test_apply_relabel_archive_check_failure_does_not_abort(tmp_path: Path) -> None:
+def test_apply_relabel_archive_check_failure_does_not_abort(
+    tmp_path: Path, caplog: LogCaptureFixture
+) -> None:
     plan = relabel.build_relabel_plan(
         _review_dir(tmp_path), tmp_path, archive_since="2026-11-09"
     )
@@ -388,6 +405,11 @@ def test_apply_relabel_archive_check_failure_does_not_abort(tmp_path: Path) -> N
     assert any(
         "b1@example.com" in note and "archive check HTTP 429" in note
         for note in result.skipped
+    )
+    # The log names the message that refused, with the error.
+    assert any(
+        "Batch fetch failed for message 'm9'" in record.message
+        for record in caplog.records
     )
 
 

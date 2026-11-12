@@ -462,13 +462,26 @@ def apply_relabel_plan(
                 break
         result.labeled += labeled_here
         result.senders += 1
-        logger.info(
-            "Labeled %d message(s) from %r -> %r (%.2fs)",
-            labeled_here,
-            op.sender,
-            op.brand,
-            time.monotonic() - started,
+        removed = ", ".join(
+            name for name in plan.remove_labels if live.get(name) in effective_remove
         )
+        if removed:
+            logger.info(
+                "Labeled %d message(s) from %r -> %r, removed %s (%.2fs)",
+                labeled_here,
+                op.sender,
+                op.brand,
+                removed,
+                time.monotonic() - started,
+            )
+        else:
+            logger.info(
+                "Labeled %d message(s) from %r -> %r (%.2fs)",
+                labeled_here,
+                op.sender,
+                op.brand,
+                time.monotonic() - started,
+            )
         if failed:
             continue
         if cutoff is None:
@@ -488,6 +501,12 @@ def apply_relabel_plan(
             )
             result.skipped.append(f"sender {op.sender!r}: archive list HTTP {status}")
             continue
+        if recent_ids:
+            logger.info(
+                "Archive check: %d recent message(s) for %r",
+                len(recent_ids),
+                op.sender,
+            )
         try:
             archived, _skipped = archive_message_ids(
                 service,

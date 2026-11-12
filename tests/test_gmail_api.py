@@ -226,7 +226,7 @@ def test_batch_get_retries_failed_request_only() -> None:
     assert service.messages_api.get_calls == ["m1", "m2", "m1"]
 
 
-def test_batch_get_retry_exhaustion_raises() -> None:
+def test_batch_get_retry_exhaustion_raises(caplog) -> None:
     service = FakeService(
         messages={"m1": make_payload(message_id="m1")},
         get_errors={"m1": _http_error(429)},
@@ -235,9 +235,13 @@ def test_batch_get_retry_exhaustion_raises() -> None:
         batch_get_messages(service, ["m1"])
     # Three attempts (the retry budget), all for the failed request.
     assert service.messages_api.get_calls == ["m1", "m1", "m1"]
+    assert any(
+        "Batch fetch failed for message 'm1'" in record.message
+        for record in caplog.records
+    )
 
 
-def test_batch_get_non_retryable_error_not_retried() -> None:
+def test_batch_get_non_retryable_error_not_retried(caplog) -> None:
     service = FakeService(
         messages={"m1": make_payload(message_id="m1")},
         get_fail_once={"m1": _http_error(400)},
@@ -245,3 +249,7 @@ def test_batch_get_non_retryable_error_not_retried() -> None:
     with pytest.raises(HttpError):
         batch_get_messages(service, ["m1"])
     assert service.messages_api.get_calls == ["m1"]
+    assert any(
+        "Batch fetch failed for message 'm1'" in record.message
+        for record in caplog.records
+    )

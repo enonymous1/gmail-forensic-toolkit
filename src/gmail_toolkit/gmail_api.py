@@ -361,7 +361,7 @@ def _batch_fetch_in_order(
         pairs = _chunked_batch(
             service, [make_request(mid) for mid in pending], settings
         )
-        first_fatal: Exception | None = None
+        first_fatal: tuple[str, Exception] | None = None
         still_pending: list[str] = []
         for mid, (_response, exc) in zip(pending, pairs, strict=True):
             if exc is None:
@@ -369,9 +369,15 @@ def _batch_fetch_in_order(
             elif _retryable_error(exc) and attempt < max_attempts:
                 still_pending.append(mid)
             elif first_fatal is None:
-                first_fatal = exc
+                first_fatal = (mid, exc)
         if first_fatal is not None:
-            raise first_fatal
+            mid, exc = first_fatal
+            # The id and the error body are the diagnosis: without them
+            # a skipped archive check cannot say which message refused
+            # or why (observed live 2026-11-12: a per-request HTTP 403
+            # with neither in the log).
+            logger.warning("Batch fetch failed for message %r: %s", mid, exc)
+            raise exc
         pending = still_pending
         if pending:
             delay = _backoff_delay(attempt, base_delay)

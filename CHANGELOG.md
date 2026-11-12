@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.50.2 — 2026-11-12
+
+- **More detail in the relabel log.** Three lines, all from reviewing
+  the live Slickdeals run: the per-sender line now names the labels
+  removed (`Labeled 28214 message(s) from '...' -> 'Slickdeals',
+  removed INBOX`); the archive check logs its recent-slice size
+  before fetching (`Archive check: N recent message(s) for '...',
+  only when non-empty); and a batch fetch that aborts now logs the
+  failing message id and the error (`Batch fetch failed for message
+  '...'`). The Slickdeals archive check hit a per-request HTTP 403
+  whose message id and reason were not in the log — with these
+  lines, the next one can be diagnosed from the log alone.
+
 ## 2.50.1 — 2026-11-12
 
 - **Batch per-request retry.** A per-request error with a retryable

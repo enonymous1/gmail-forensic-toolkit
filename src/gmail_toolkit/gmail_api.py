@@ -47,6 +47,20 @@ _DEFAULT_PAGE_SIZE = DEFAULT_SETTINGS.gmail_page_size
 T = TypeVar("T")
 
 
+def _retryable_error(exc: Exception) -> bool:
+    """Whether *exc* is worth retrying (same rule as execute_with_retry)."""
+    if isinstance(exc, HttpError):
+        status = getattr(getattr(exc, "resp", None), "status", None)
+        return status in RETRYABLE_STATUSES
+    return isinstance(exc, _TRANSIENT_NETWORK_ERRORS)
+
+
+def _backoff_delay(attempt: int, base_delay_seconds: float) -> float:
+    """Delay before retry attempt *attempt* (doubles, plus up to 25% jitter)."""
+    delay = base_delay_seconds * (2 ** (attempt - 1))
+    return delay + random.uniform(0, delay * 0.25)
+
+
 def execute_with_retry(
     execute: Callable[[], T],
     max_attempts: int = 3,
@@ -95,8 +109,7 @@ def execute_with_retry(
                 retryable = True
                 label = f"network error {type(exc).__name__}"
             if retryable and attempt < max_attempts:
-                delay = base_delay_seconds * (2 ** (attempt - 1))
-                jittered = delay + random.uniform(0, delay * 0.25)
+                jittered = _backoff_delay(attempt, base_delay_seconds)
                 logger.warning(
                     "Transient %s; retrying in %.2fs (attempt %s/%s)",
                     label,
@@ -321,6 +334,59 @@ def _batch_execute(
     ]
 
 
+def _batch_fetch_in_order(
+    service: GmailService,
+    ids: list[str],
+    make_request: Callable[[str], Any],
+    settings: Settings | None = None,
+) -> list[Any]:
+    """Fetch *ids* via batch requests, retrying the failed ones.
+
+    Each attempt builds fresh requests for the ids that still need
+    fetching — a request object cannot be re-executed for a real
+    retry — and runs them through ``_chunked_batch``. A per-request
+    failure with a retryable status (429 / 5xx) is retried, only the
+    failed ids, as a smaller batch, which is what the per-user
+    concurrent-request limit cares about. A non-retryable failure
+    aborts with that error at once. Returns responses in *ids* order.
+    """
+    effective = settings or DEFAULT_SETTINGS
+    max_attempts = effective.max_attempts
+    base_delay = effective.retry_base_delay_seconds
+    results: dict[str, Any] = {}
+    pending = list(ids)
+    attempt = 0
+    while pending:
+        attempt += 1
+        pairs = _chunked_batch(
+            service, [make_request(mid) for mid in pending], settings
+        )
+        first_fatal: Exception | None = None
+        still_pending: list[str] = []
+        for mid, (_response, exc) in zip(pending, pairs, strict=True):
+            if exc is None:
+                results[mid] = _response
+            elif _retryable_error(exc) and attempt < max_attempts:
+                still_pending.append(mid)
+            elif first_fatal is None:
+                first_fatal = exc
+        if first_fatal is not None:
+            raise first_fatal
+        pending = still_pending
+        if pending:
+            delay = _backoff_delay(attempt, base_delay)
+            logger.warning(
+                "Transient batch error; retrying %d request(s) in %.2fs "
+                "(attempt %s/%s)",
+                len(pending),
+                delay,
+                attempt,
+                max_attempts,
+            )
+            time.sleep(delay)
+    return [results[mid] for mid in ids]
+
+
 def _chunked_batch(
     service: GmailService,
     requests: list[Any],
@@ -357,17 +423,19 @@ def batch_get_messages(
 
     This replaces one HTTP call per message (the old N+1 pattern in
     scrape, digest, and archive) with one batch call per
-    ``Settings.batch_request_size`` messages. The first per-request error
-    aborts, matching what sequential ``get_message`` calls did.
+    ``Settings.batch_request_size`` messages. A per-request error
+    with a retryable status (429 / 5xx) is retried first — only the
+    failed requests, as a smaller batch — and the first error that
+    remains after the retries aborts, matching what sequential
+    ``get_message`` calls did.
     """
     ids = list(message_ids)
-    requests = [_message_request(service, mid, message_format) for mid in ids]
-    responses: list[Any] = []
-    for response, exc in _chunked_batch(service, requests, settings):
-        if exc is not None:
-            raise exc
-        responses.append(response)
-    return responses
+    return _batch_fetch_in_order(
+        service,
+        ids,
+        lambda mid: _message_request(service, mid, message_format),
+        settings,
+    )
 
 
 def batch_get_message_metadata(
@@ -379,13 +447,12 @@ def batch_get_message_metadata(
     """Fetch many messages' metadata headers with batch requests, in order."""
     headers = list(metadata_headers)
     ids = list(message_ids)
-    requests = [_metadata_request(service, mid, headers) for mid in ids]
-    responses: list[Any] = []
-    for response, exc in _chunked_batch(service, requests, settings):
-        if exc is not None:
-            raise exc
-        responses.append(response)
-    return responses
+    return _batch_fetch_in_order(
+        service,
+        ids,
+        lambda mid: _metadata_request(service, mid, headers),
+        settings,
+    )
 
 
 def list_labels(

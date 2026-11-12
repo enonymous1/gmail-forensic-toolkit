@@ -488,14 +488,25 @@ def apply_relabel_plan(
             )
             result.skipped.append(f"sender {op.sender!r}: archive list HTTP {status}")
             continue
-        archived, _skipped = archive_message_ids(
-            service,
-            recent_ids,
-            brands_path=brands_path,
-            exports_dir=exports_dir,
-            save_eml=save_eml,
-            quiet=True,
-        )
+        try:
+            archived, _skipped = archive_message_ids(
+                service,
+                recent_ids,
+                brands_path=brands_path,
+                exports_dir=exports_dir,
+                save_eml=save_eml,
+                quiet=True,
+            )
+        except HttpError as exc:
+            # The archive check is secondary: the labelling above
+            # already happened, and a failed check must not strand
+            # the remaining senders. Note it and move on — the next
+            # run finds the same messages again (the relabel is
+            # idempotent, and the archive check re-lists them).
+            status = getattr(getattr(exc, "resp", None), "status", None)
+            logger.warning("Skipped archive check for %r: HTTP %s", op.sender, status)
+            result.skipped.append(f"sender {op.sender!r}: archive check HTTP {status}")
+            continue
         result.archived += archived
         if archived:
             logger.info("Archived %d new message(s) from %r", archived, op.sender)

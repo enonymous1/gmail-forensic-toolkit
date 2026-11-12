@@ -100,6 +100,8 @@ class FakeMessages:
         pages_by_query: (dict[str, dict[str | None, dict[str, Any]]] | None) = None,
         list_errors: dict[str, Exception] | None = None,
         batch_modify_errors: dict[str, Exception] | None = None,
+        get_errors: dict[str, Exception] | None = None,
+        get_fail_once: dict[str, Exception] | None = None,
     ) -> None:
         self.pages = pages or {None: {"messages": []}}
         self.messages = messages or {}
@@ -108,6 +110,10 @@ class FakeMessages:
         self.pages_by_query = pages_by_query or {}
         self.list_errors = list_errors or {}
         self.batch_modify_errors = batch_modify_errors or {}
+        # get_errors fails every get for the id; get_fail_once fails
+        # the first get, then the id is removed and later gets succeed.
+        self.get_errors = get_errors or {}
+        self.get_fail_once = dict(get_fail_once or {})
         self.list_calls: list[dict[str, Any]] = []
         self.get_calls: list[str] = []
         self.batch_modify_calls: list[dict[str, Any]] = []
@@ -127,12 +133,17 @@ class FakeMessages:
         return _Request(page)
 
     def get(self, **kwargs: Any) -> _Request:
-        self.get_calls.append(kwargs["id"])
+        message_id = kwargs["id"]
+        self.get_calls.append(message_id)
+        error = self.get_errors.get(message_id)
+        if error is not None:
+            return _Request(None, error=error)
+        once = self.get_fail_once.pop(message_id, None)
+        if once is not None:
+            return _Request(None, error=once)
         if kwargs.get("format") == "raw":
-            return _Request(
-                {"id": kwargs["id"], "raw": self.raw_messages[kwargs["id"]]}
-            )
-        return _Request(self.messages[kwargs["id"]])
+            return _Request({"id": message_id, "raw": self.raw_messages[message_id]})
+        return _Request(self.messages[message_id])
 
     def batchModify(self, **kwargs: Any) -> _Request:
         self.batch_modify_calls.append(kwargs)
@@ -335,6 +346,8 @@ class FakeService:
         pages_by_query: (dict[str, dict[str | None, dict[str, Any]]] | None) = None,
         list_errors: dict[str, Exception] | None = None,
         batch_modify_errors: dict[str, Exception] | None = None,
+        get_errors: dict[str, Exception] | None = None,
+        get_fail_once: dict[str, Exception] | None = None,
     ) -> None:
         self.messages_api = FakeMessages(
             pages,
@@ -343,6 +356,8 @@ class FakeService:
             pages_by_query,
             list_errors,
             batch_modify_errors,
+            get_errors,
+            get_fail_once,
         )
         self.labels_api = FakeLabels(labels, label_details, label_call_errors)
         self.settings_api = FakeSettings(filters)

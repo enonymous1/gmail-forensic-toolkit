@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.50.1 — 2026-11-12
+
+- **Batch per-request retry.** A per-request error with a retryable
+  status (429 / 5xx) inside an otherwise successful batch is now
+  retried — only the failed requests, rebuilt fresh, as a smaller
+  batch — instead of aborting at the first error with no retry.
+  Observed live 2026-11-12: the Slickdeals relabel's archive check
+  hit HTTP 429 "Too many concurrent requests for user" inside a
+  `batchGet`, and the run aborted. The batch size is unchanged
+  (100): the evidence does not establish the threshold, and the
+  retry's smaller batch is what the concurrent-request limit
+  cares about.
+- **Archive check failure no longer aborts the relabel run.** Any
+  `HttpError` from the archive check is logged as a skip and the
+  run continues to the next sender — the labelling for that sender
+  already happened, and the module's own docstring already
+  promised this; the code now matches it. The next run finds the
+  same messages again (the relabel is idempotent, and the archive
+  check re-lists them).
+
 ## 2.50.0 — 2026-11-12
 
 - **Messages module: `messages relabel`.** Re-files the messages

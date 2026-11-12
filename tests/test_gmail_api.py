@@ -9,12 +9,13 @@ import pytest
 from googleapiclient.errors import HttpError
 
 from gmail_toolkit.gmail_api import (
+    batch_get_messages,
     execute_with_retry,
     get_or_create_label,
     list_message_ids,
     modify_messages,
 )
-from tests.conftest import FakeService
+from tests.conftest import FakeService, make_payload
 
 
 def _http_error(status: int) -> HttpError:
@@ -210,3 +211,37 @@ def test_modify_messages_chunks_and_counts():
     ]
     assert modify_messages(service, []) == 0
     assert service.messages_api.batch_modify_calls.__len__() == 3
+
+
+def test_batch_get_retries_failed_request_only() -> None:
+    first = make_payload(message_id="m1", subject="First")
+    second = make_payload(message_id="m2", subject="Second")
+    service = FakeService(
+        messages={"m1": first, "m2": second},
+        get_fail_once={"m1": _http_error(429)},
+    )
+    assert batch_get_messages(service, ["m1", "m2"]) == [first, second]
+    # m1 was fetched twice (failed once, retried); m2 only once, and
+    # the results stay in request order.
+    assert service.messages_api.get_calls == ["m1", "m2", "m1"]
+
+
+def test_batch_get_retry_exhaustion_raises() -> None:
+    service = FakeService(
+        messages={"m1": make_payload(message_id="m1")},
+        get_errors={"m1": _http_error(429)},
+    )
+    with pytest.raises(HttpError):
+        batch_get_messages(service, ["m1"])
+    # Three attempts (the retry budget), all for the failed request.
+    assert service.messages_api.get_calls == ["m1", "m1", "m1"]
+
+
+def test_batch_get_non_retryable_error_not_retried() -> None:
+    service = FakeService(
+        messages={"m1": make_payload(message_id="m1")},
+        get_fail_once={"m1": _http_error(400)},
+    )
+    with pytest.raises(HttpError):
+        batch_get_messages(service, ["m1"])
+    assert service.messages_api.get_calls == ["m1"]

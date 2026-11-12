@@ -355,6 +355,42 @@ def test_apply_relabel_archive_check(tmp_path: Path) -> None:
     assert list(exports.rglob("*.eml")) != []
 
 
+def test_apply_relabel_archive_check_failure_does_not_abort(tmp_path: Path) -> None:
+    plan = relabel.build_relabel_plan(
+        _review_dir(tmp_path), tmp_path, archive_since="2026-11-09"
+    )
+    raw = b"From: B One <b1@example.com>\nSubject: New since Takeout\n\nBody here.\n"
+    pages = _pages()
+    pages["from:b1@example.com after:2026/11/09"] = {None: {"messages": [{"id": "m9"}]}}
+    pages["from:b2@example.com after:2026/11/09"] = {None: {"messages": []}}
+    pages["from:c@example.com after:2026/11/09"] = {None: {"messages": []}}
+    service = FakeService(
+        labels=_live_labels(),
+        pages_by_query=pages,
+        messages={
+            "m9": make_payload(
+                message_id="m9",
+                rfc_message_id="<m9@example.com>",
+                subject="New since Takeout",
+                sender="B One <b1@example.com>",
+            )
+        },
+        raw_messages={"m9": _raw_b64(raw)},
+        get_errors={"m9": _http_error(429)},
+    )
+    exports = tmp_path / "exports"
+    result = relabel.apply_relabel_plan(
+        service, plan, exports_dir=exports, save_eml=True
+    )
+    # The labelling stands; only the archive check is skipped.
+    assert result.labeled == 3
+    assert result.archived == 0
+    assert any(
+        "b1@example.com" in note and "archive check HTTP 429" in note
+        for note in result.skipped
+    )
+
+
 def test_apply_relabel_archive_check_no_cutoff(tmp_path: Path) -> None:
     plan = relabel.build_relabel_plan(_review_dir(tmp_path), tmp_path)
     service = _fake_service()

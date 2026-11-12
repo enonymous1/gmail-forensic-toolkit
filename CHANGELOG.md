@@ -1,5 +1,50 @@
 # Changelog
 
+## 2.50.0 — 2026-11-12
+
+- **Messages module: `messages relabel`.** Re-files the messages
+  that lost their brand filing when the per-sender labels were
+  deleted (213,763 on the real CSVs). It groups the deleted labels
+  by sender address and, per sender, lists its messages
+  (`from:{address}`) and applies the brand label with `batchModify`
+  (1,000 per call) — the `from:` search does the grouping
+  server-side, so no per-message fetch is needed to tell whose mail
+  it is. Senders run newest first (by the local index, falling back
+  to plan order). `--dry-run` prints the plan with no API calls;
+  `--plan-output` writes one row per sender; `--sender` re-files a
+  single address; `--limit` caps the senders. A sender claimed by
+  two brands in the review CSVs is skipped, not guessed at
+  (`itpro@st.comptia.org` on the real CSVs); sub-label rows with no
+  sender address are reported, not listed separately. A single
+  sender or chunk that fails with HTTP 400 or 404 is skipped with a
+  note and the run continues; 5xx/network still abort.
+- **Archive check (on by default).** Recent messages per sender are
+  checked against the local archive and written when missing — a
+  second `from:{address} after:{date}` list per sender, where the
+  date is the newest message in the local index or `--archive-since`.
+  Only the recent slice is checked: fetching every touched message
+  to learn its Message-ID first would cost more than the labelling
+  itself. `--no-archive-check` turns it off; `--save-eml` is on by
+  default here, so the archive stays previewable.
+- **Removing labels (`--remove-labels`).** `batchModify` adds and
+  removes in the same call, so stripping labels costs no extra API
+  calls. Nothing is removed by default — the run only adds the
+  brand label. Pass comma-separated names to strip them (the plan
+  says so plainly, including that removing INBOX takes a message
+  out of the inbox); the brand label being added is never removed.
+- **Corrected estimate.** The earlier figure for this run (~30,000
+  units, ~5 minutes, ~214 modify calls) was wrong: per-sender
+  batching means one modify call per sender however few messages it
+  has, so the real plan on the review CSVs is 1,895 senders,
+  ~185,800 messages, 6,014 calls, ~119,000 units, about 20 minutes
+  at the per-user limit. The plan itself computes these numbers
+  from the CSVs, so the dry run shows the true estimate before an
+  apply.
+- **Docs:** the KNOWN_ISSUES.md `labels.delete` failedPrecondition
+  entry is removed — all six labels it named are gone (five deleted
+  on retry, one already gone), and the 400s proved transient on
+  retry (`Games/Epic Games` failed once, then deleted in 0.52s).
+
 ## 2.49.0 — 2026-11-11
 
 - **One log file per run, under `logs/`.** `--log-file` appends

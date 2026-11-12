@@ -81,25 +81,47 @@ class _Request:
 
 
 class FakeMessages:
-    """Records list/get/batchModify calls; pages are keyed by pageToken."""
+    """Records list/get/batchModify calls; pages are keyed by pageToken.
+
+    ``pages_by_query`` maps a search query to its own pageToken-keyed
+    pages, so a test can give different senders different results;
+    a query not in it falls back to ``pages``. ``list_errors`` maps
+    a query to the exception its list call raises, and
+    ``batch_modify_errors`` maps a chunk's first message id to the
+    exception its batchModify raises (stable across retries, which
+    re-send the same chunk).
+    """
 
     def __init__(
         self,
         pages: dict[str | None, dict[str, Any]] | None = None,
         messages: dict[str, dict[str, Any]] | None = None,
         raw_messages: dict[str, str] | None = None,
+        pages_by_query: (dict[str, dict[str | None, dict[str, Any]]] | None) = None,
+        list_errors: dict[str, Exception] | None = None,
+        batch_modify_errors: dict[str, Exception] | None = None,
     ) -> None:
         self.pages = pages or {None: {"messages": []}}
         self.messages = messages or {}
         # id -> base64url raw payload, returned when get(format="raw").
         self.raw_messages = raw_messages or {}
+        self.pages_by_query = pages_by_query or {}
+        self.list_errors = list_errors or {}
+        self.batch_modify_errors = batch_modify_errors or {}
         self.list_calls: list[dict[str, Any]] = []
         self.get_calls: list[str] = []
         self.batch_modify_calls: list[dict[str, Any]] = []
 
     def list(self, **kwargs: Any) -> _Request:
         self.list_calls.append(kwargs)
-        page = self.pages.get(kwargs.get("pageToken"))
+        query = kwargs.get("q")
+        if query in self.list_errors:
+            return _Request(None, error=self.list_errors[query])
+        query_pages = self.pages_by_query.get(query) if query else None
+        if query_pages is not None:
+            page = query_pages.get(kwargs.get("pageToken"))
+        else:
+            page = self.pages.get(kwargs.get("pageToken"))
         if page is None:
             page = {"messages": []}
         return _Request(page)
@@ -114,6 +136,11 @@ class FakeMessages:
 
     def batchModify(self, **kwargs: Any) -> _Request:
         self.batch_modify_calls.append(kwargs)
+        body = kwargs.get("body") or {}
+        first_id = (body.get("ids") or [None])[0]
+        error = self.batch_modify_errors.get(first_id)
+        if error is not None:
+            return _Request(None, error=error)
         return _Request({})
 
 
@@ -305,8 +332,18 @@ class FakeService:
         raw_messages: dict[str, str] | None = None,
         filters: list[dict[str, Any]] | None = None,
         label_call_errors: dict[str, Exception] | None = None,
+        pages_by_query: (dict[str, dict[str | None, dict[str, Any]]] | None) = None,
+        list_errors: dict[str, Exception] | None = None,
+        batch_modify_errors: dict[str, Exception] | None = None,
     ) -> None:
-        self.messages_api = FakeMessages(pages, messages, raw_messages)
+        self.messages_api = FakeMessages(
+            pages,
+            messages,
+            raw_messages,
+            pages_by_query,
+            list_errors,
+            batch_modify_errors,
+        )
         self.labels_api = FakeLabels(labels, label_details, label_call_errors)
         self.settings_api = FakeSettings(filters)
 

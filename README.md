@@ -58,8 +58,7 @@ What it does, in one line each:
   brand-label-review CSVs (renames, deletes, creates, and the message
   impact) without any API call; `labels cleanup` applies it. It
   deals only with labels: the messages under a deleted label keep
-  the mail but lose the brand filing, and re-filing them is the
-  messages module's job. `labels cleanup --renames-only` runs just
+  the mail but lose the brand filing, and re-filing them is `messages relabel`'s job. `labels cleanup --renames-only` runs just
   the rename leg (one PATCH per label, the messages keep the label
   under its new name) — the least-damaging leg first, with no
   creates and no deletes. `labels cleanup --plan-output <file.csv>`
@@ -69,7 +68,17 @@ What it does, in one line each:
   label Gmail refuses with HTTP 400 or 404 is skipped with a note
   and the run continues, so one bad label cannot abort the rest.
   Re-point the filters to the brand labels first, or new
-  mail re-creates the per-sender label.
+  mail re-creates the per-sender label. Re-filing the messages is
+  `messages relabel`: it groups the deleted labels by sender
+  address, lists each sender's messages (`from:{address}`) and
+  applies the brand label with `batchModify` (1,000 per call),
+  newest senders first. `--dry-run` prints the plan (senders,
+  estimated calls and quota) without any API call; `--sender
+  <address>` re-files one sender for a first run. It also checks
+  recent messages against the local archive and writes the missing
+  ones (`--no-archive-check` turns that off), and `--remove-labels`
+  strips names from every message labelled (nothing is removed by
+  default).
 - **Filters** — export the Gmail filter list. `filters list` writes the
   live response to `exports/filters/filters.json`; each entry carries a
   `criteria` object (from, to, subject, query, ...) and an `action`

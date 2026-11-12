@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.49.0. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.50.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -194,8 +194,7 @@ dropping the labels after it. To move to one label per brand,
 brand-label-review CSVs (renames, deletes, creates, and the message
 impact) without any API call; `labels cleanup` applies it. It deals
 only with labels: the messages under a deleted label keep the mail
-but lose the brand filing, and re-filing them is the messages
-module's job. `labels cleanup --renames-only` runs just the rename
+but lose the brand filing, and re-filing them is `messages relabel`'s job. `labels cleanup --renames-only` runs just the rename
 leg (one PATCH per label, the messages keep the label under its new
 name) — the least-damaging leg first, with no creates and no
 deletes. `labels cleanup --plan-output <file.csv>` writes the full
@@ -205,7 +204,16 @@ count) so the changes can be reviewed before an apply; with
 with HTTP 400 or 404 is skipped with a note and the run continues,
 so one bad label cannot abort the rest. Re-point the filters to
 the brand labels before
-running it, or new mail re-creates the per-sender label. A failed repair prints the report path
+running it, or new mail re-creates the per-sender label. Re-filing
+the messages is `messages relabel`: it groups the deleted labels by
+sender address, lists each sender's messages (`from:{address}`) and
+applies the brand label with `batchModify` (1,000 per call), newest
+senders first. `--dry-run` prints the plan (senders, estimated calls
+and quota) without any API call; `--sender <address>` re-files one
+sender for a first run. It also checks recent messages against the
+local archive and writes the missing ones (`--no-archive-check`
+turns that off), and `--remove-labels` strips names from every
+message labelled (nothing is removed by default). A failed repair prints the report path
 and the reason (the original is restored, so the report is left
 mangled, never corrupted). `--workers N` repairs in N worker
 processes (default 1 = sequential; measured ~1.3× at 4 workers on

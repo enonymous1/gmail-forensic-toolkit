@@ -58,25 +58,6 @@ entry holds what is known and what to do about it.
   the prior report. Draft kept in
   `diagnostics/gmail-filters-issue-report.md`.
 
-## Gmail API can refuse to delete a user label (HTTP 400 failedPrecondition)
-
-- **Status:** Open — server-side, cause unknown; the toolkit now
-  survives it (2.48.0).
-- **Observed:** 2026-11-11, during the live delete leg.
-- **Symptom:** `labels.delete` on `Games/Epic Games
-  <noreply@github.com>` (a plain user label, 1 message) returned
-  HTTP 400 failedPrecondition and aborted the apply. Ruled out:
-  no filter references the label (checked the fresh web UI
-  export, the corrected import file, and the post-import export,
-  exact and case-insensitive); it is not a system label; it has
-  no child labels. Gmail's reason for refusing this label is
-  unknown.
-- **Impact:** before 2.48.0 the apply aborted on the first such
-  label. From 2.48.0 a delete (or rename, or create) that fails
-  with HTTP 400 or 404 is logged as a skip and the run continues;
-  the label stays, listed in the terminal summary, and can be
-  deleted in the web UI or retried later.
-
 ## Live operations not yet exercised
 
 Not defects — steps that have never been run against a live account,
@@ -86,9 +67,8 @@ so they are unverified until they are:
   not). Run `organize apply --dry-run` first, as in `WORKFLOW.md`.
 - Live Gmail archive and Calendar export (`archive contact`,
   `archive recent`, `calendar export`). All prior work on this account
-  was offline Takeout import; the live API calls made so far are the
-  labels list and the filters list (both work now — the filters 503
-  cleared once the filter count dropped below 1,000; see
+  was offline Takeout import, except the labels cleanup, which ran
+  live to completion (renames, creates, and deletes — see
   `CHANGELOG.md`). The smallest first live archive run is
   `archive recent --limit 1 --save-eml`: one newest message, skipped
   outright if it is already archived.

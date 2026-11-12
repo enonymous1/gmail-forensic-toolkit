@@ -21,6 +21,7 @@ from . import (
     index,
     labels,
     mbox,
+    messages,
     organize_sender,
     restore_metadata,
     scrape_senders,
@@ -210,6 +211,7 @@ app.add_typer(batch_archive.app, name="batch")
 app.add_typer(get_digest.app, name="digest")
 app.add_typer(restore_metadata.app, name="restore")
 app.add_typer(labels.app, name="labels")
+app.add_typer(messages.app, name="messages")
 app.add_typer(filters.app, name="filters")
 app.add_typer(brands.app, name="brands")
 app.add_typer(calendar.app, name="calendar")

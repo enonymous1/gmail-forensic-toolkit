@@ -46,6 +46,7 @@ def archive_message_ids(
     brands_path: Path | None = None,
     exports_dir: Path = Path("exports"),
     save_eml: bool = False,
+    quiet: bool = False,
 ) -> tuple[int, int]:
     """Archive the given Gmail message ids; return ``(archived, skipped)``.
 
@@ -64,7 +65,8 @@ def archive_message_ids(
     the raw fetch doubles the messages.get calls for the run.
     """
     if not message_ids:
-        typer.echo("No messages found.")
+        if not quiet:
+            typer.echo("No messages found.")
         return 0, 0
 
     # One batch call per chunk of messages, not one get per message.
@@ -93,7 +95,8 @@ def archive_message_ids(
         brand = resolve_brand(email_data["sender"], brands_path)
         sender_dir = get_sender_directory(exports_dir, brand, sender_email)
         if tracker.is_duplicate(message_id, sender_dir):
-            typer.echo(f"  Skipped (already archived): {email_data['subject']}")
+            if not quiet:
+                typer.echo(f"  Skipped (already archived): {email_data['subject']}")
             skipped += 1
             continue
         base_name = get_base_filename(email_data["date"], email_data["subject"])
@@ -120,7 +123,8 @@ def archive_message_ids(
         # Source files share the stem of the Markdown file actually written,
         # so a collision-suffixed report still pairs with its sources.
         save_source_files(email_data, sender_dir, md_path.stem)
-        typer.echo(f"  Archived: {md_path.name}")
+        if not quiet:
+            typer.echo(f"  Archived: {md_path.name}")
         archived += 1
     return archived, skipped
 

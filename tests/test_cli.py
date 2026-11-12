@@ -24,7 +24,7 @@ def test_cli_help_and_version():
     assert runner.invoke(app, ["scrape", "--help"]).exit_code == 0
     result = runner.invoke(app, ["--version"])
     assert result.exit_code == 0
-    assert "gmail-toolkit 2.49.0" in result.output
+    assert "gmail-toolkit 2.50.0" in result.output
 
 
 def test_log_file_records_api_calls(monkeypatch, tmp_path):
@@ -130,7 +130,7 @@ def test_log_file_has_run_header(monkeypatch, tmp_path):
     assert result.exit_code == 0, result.output
     content = log_path.read_text(encoding="utf-8")
     assert "Run started" in content
-    assert "version 2.49.0" in content
+    assert "version 2.50.0" in content
 
 
 def test_command_words():
@@ -186,7 +186,7 @@ def test_auto_log_file_created_per_run(monkeypatch, tmp_path):
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}-\d{6}-filters-list\.log", files[0].name)
     content = files[0].read_text(encoding="utf-8")
     assert "Run started" in content
-    assert "version 2.49.0" in content
+    assert "version 2.50.0" in content
     assert "settings.filters.list" in content
     assert "Logging to logs/" in result.output
 

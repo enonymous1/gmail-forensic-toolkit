@@ -906,9 +906,11 @@ and retry budgets live in one `Settings` dataclass
 API wrappers; the CLI uses its defaults. Quota is paced the same way:
 every call books its published cost (list/get 5, label writes 5,
 batchModify 50, a batch call 5 per sub-request) against a rolling
-60-second budget of 4,800 units/min — 80% of Google's 6,000 per-user
-limit — and the tool waits instead of sending a call that would
-cross it, so it cannot trip the limit on its own. The pacer only
+60-second budget of 2,400 units/min and the tool waits instead of
+sending a call that would cross it, so it cannot trip the limit on
+its own. Google documents 6,000 units/min per user, but live full
+runs tripped at ~3,000/min, so the budget sits below the observed
+trip point rather than at the documented limit. The pacer only
 sees this process's calls; your phone and the web UI share the same
 bucket, which is why the budget sits below the limit. Set
 `GMAIL_QUOTA_UNITS_PER_MINUTE` to change the budget.

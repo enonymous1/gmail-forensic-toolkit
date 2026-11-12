@@ -25,7 +25,7 @@ def test_cli_help_and_version():
     assert runner.invoke(app, ["scrape", "--help"]).exit_code == 0
     result = runner.invoke(app, ["--version"])
     assert result.exit_code == 0
-    assert "gmail-toolkit 2.51.0" in result.output
+    assert "gmail-toolkit 2.51.1" in result.output
 
 
 def test_log_file_records_api_calls(monkeypatch, tmp_path):
@@ -131,7 +131,7 @@ def test_log_file_has_run_header(monkeypatch, tmp_path):
     assert result.exit_code == 0, result.output
     content = log_path.read_text(encoding="utf-8")
     assert "Run started" in content
-    assert "version 2.51.0" in content
+    assert "version 2.51.1" in content
 
 
 def test_command_words():
@@ -187,18 +187,18 @@ def test_auto_log_file_created_per_run(monkeypatch, tmp_path):
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}-\d{6}-filters-list\.log", files[0].name)
     content = files[0].read_text(encoding="utf-8")
     assert "Run started" in content
-    assert "version 2.51.0" in content
+    assert "version 2.51.1" in content
     assert "settings.filters.list" in content
     assert "Logging to logs/" in result.output
 
 
 def test_quota_limiter_installed_by_cli(monkeypatch, tmp_path):
-    """Every run installs the 4,800/min pacer before the subcommand."""
+    """Every run installs the 2,400/min pacer before the subcommand."""
     result = _invoke_filters_list(monkeypatch, tmp_path)
     assert result.exit_code == 0, result.output
     limiter = gmail_api._QUOTA_LIMITER
     assert limiter is not None
-    assert limiter.units_per_minute == 4800
+    assert limiter.units_per_minute == 2400
 
 
 def test_quota_limiter_budget_from_env(monkeypatch, tmp_path):
@@ -212,14 +212,14 @@ def test_quota_limiter_budget_from_env(monkeypatch, tmp_path):
 
 
 def test_quota_limiter_bad_env_value_warns_and_uses_default(monkeypatch, tmp_path):
-    """A non-numeric budget warns and falls back to 4,800/min."""
+    """A non-numeric budget warns and falls back to 2,400/min."""
     monkeypatch.setenv("GMAIL_QUOTA_UNITS_PER_MINUTE", "abc")
     result = _invoke_filters_list(monkeypatch, tmp_path)
     assert result.exit_code == 0, result.output
     assert "GMAIL_QUOTA_UNITS_PER_MINUTE='abc' is not a number" in result.output
     limiter = gmail_api._QUOTA_LIMITER
     assert limiter is not None
-    assert limiter.units_per_minute == 4800
+    assert limiter.units_per_minute == 2400
 
 
 def test_auto_log_disabled_by_env(monkeypatch, tmp_path):

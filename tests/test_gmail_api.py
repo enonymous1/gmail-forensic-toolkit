@@ -150,16 +150,39 @@ def _http_error(status: int) -> HttpError:
 
 
 def _http_error_with_reason(status: int, reason: str) -> HttpError:
+    # The real Gmail body shape: the reason lives in error.errors
+    # (the classic Google format), with error.message alongside.
     content = json.dumps(
         {
             "error": {
+                "code": status,
+                "message": "Quota exceeded",
+                "errors": [
+                    {
+                        "reason": reason,
+                        "domain": "usageLimits",
+                        "message": "Quota exceeded",
+                    }
+                ],
+            }
+        }
+    ).encode()
+    return HttpError(SimpleNamespace(status=status, reason="error"), content)
+
+
+def _http_error_with_details_reason(status: int, reason: str) -> HttpError:
+    # The other Google body shape: the reason in error.details.
+    content = json.dumps(
+        {
+            "error": {
+                "message": "Quota exceeded",
                 "details": [
                     {
                         "reason": reason,
                         "domain": "usageLimits",
                         "message": "Quota exceeded",
                     }
-                ]
+                ],
             }
         }
     ).encode()
@@ -214,6 +237,19 @@ def test_execute_with_retry_retries_rate_limit_403_then_succeeds():
         attempts["count"] += 1
         if attempts["count"] < 2:
             raise _http_error_with_reason(403, "rateLimitExceeded")
+        return "ok"
+
+    assert execute_with_retry(flaky, sleep=lambda _seconds: None) == "ok"
+    assert attempts["count"] == 2
+
+
+def test_execute_with_retry_retries_rate_limit_403_with_details_body():
+    attempts = {"count": 0}
+
+    def flaky():
+        attempts["count"] += 1
+        if attempts["count"] < 2:
+            raise _http_error_with_details_reason(403, "userRateLimitExceeded")
         return "ok"
 
     assert execute_with_retry(flaky, sleep=lambda _seconds: None) == "ok"

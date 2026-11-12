@@ -142,7 +142,7 @@ def _version_callback(value: bool) -> None:
 
 
 def _install_quota_limiter() -> None:
-    """Install the process-wide quota limiter (4,800 units/min).
+    """Install the process-wide quota limiter (2,400 units/min).
 
     ``GMAIL_QUOTA_UNITS_PER_MINUTE`` overrides the budget; a bad
     value warns and falls back to the default rather than killing

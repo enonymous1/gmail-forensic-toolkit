@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.51.1 — 2026-11-12
+
+- **The 403 rate-limit detector read the wrong key, and the
+  budget was too high — both fixed.** The 2.50.4 detector looked
+  for the reason in `error.details`, but the Gmail body carries it
+  in `error.errors` (the classic Google format), so a live quota
+  403 was never recognised as retryable and the 06:10 full run
+  died on a batchModify after one attempt — the 2.50.4 tests had
+  been written against an invented body shape, never a real one.
+  The detector now reads `error_details` (what the client library
+  itself parses, whichever key is present) and falls back to the
+  raw content under `detail` / `details` / `errors`. And the
+  pacer budget drops 4,800 → **2,400 units/min**: the pacer never
+  waited once on the 06:10 run (the process stayed under 4,800 in
+  its own accounting) yet the quota still tripped — the peak
+  rolling minute was ~3,060 units, the trip minute ~2,940
+  including Slickdeals' 178-message archive burst — so the
+  effective limit for this account is well below Google's
+  documented 6,000, and 2,400 sits below the observed trip point.
+
 ## 2.51.0 — 2026-11-12
 
 - **Client-side quota pacing.** Every Gmail API call now books

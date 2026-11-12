@@ -130,17 +130,40 @@ def set_quota_limiter(limiter: QuotaLimiter | None) -> None:
 
 
 def _rate_limit_error(exc: HttpError) -> bool:
-    """Whether *exc* is a 403 quota error (retryable) rather than a denial."""
+    """Whether *exc* is a 403 quota error (retryable) rather than a denial.
+
+    Google returns quota exhaustion as HTTP 403 with reason
+    ``rateLimitExceeded`` (or ``userRateLimitExceeded``) — not 429 —
+    so it must be detected from the error body, not the status. The
+    Gmail body carries the reason in ``error.errors`` (the classic
+    Google format); other Google bodies use ``error.details``. The
+    client library already parses whichever key is present into
+    ``exc.error_details``, so read that first and fall back to the
+    raw content.
+    """
     if getattr(getattr(exc, "resp", None), "status", None) != 403:
         return False
-    try:
-        payload = json.loads(exc.content or b"{}")
-    except (ValueError, TypeError):
-        return False
-    details = payload.get("error", {}).get("details", [])
+    items: list[Any] = []
+    details = getattr(exc, "error_details", None)
+    if isinstance(details, list):
+        items = details
+    elif isinstance(details, dict):
+        items = [details]
+    if not items:
+        try:
+            payload = json.loads(exc.content or b"{}")
+        except (ValueError, TypeError):
+            return False
+        error = payload.get("error", {}) if isinstance(payload, dict) else {}
+        for key in ("detail", "details", "errors"):
+            value = error.get(key)
+            if isinstance(value, list):
+                items.extend(value)
+            elif isinstance(value, dict):
+                items.append(value)
     return any(
         isinstance(item, dict) and item.get("reason") in _RATE_LIMIT_REASONS
-        for item in details
+        for item in items
     )
 
 

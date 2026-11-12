@@ -15,9 +15,15 @@ from googleapiclient.errors import HttpError
 from typer.testing import CliRunner
 
 import gmail_toolkit.messages_relabel as relabel
+from gmail_toolkit import gmail_api
 from gmail_toolkit.cli.main import app
+from gmail_toolkit.gmail_api import QuotaLimiter
 from tests.conftest import FakeService, make_payload
-from tests.test_gmail_api import _http_error, _http_error_with_reason
+from tests.test_gmail_api import (
+    _FakeClock,
+    _http_error,
+    _http_error_with_reason,
+)
 
 runner = CliRunner()
 
@@ -332,6 +338,25 @@ def test_apply_relabel_list_rate_limit_retried(tmp_path: Path) -> None:
     assert result.senders == 3
     assert result.labeled == 3
     assert result.skipped == ["sender 'c@example.com': no live messages"]
+
+
+def test_apply_relabel_paces_under_a_small_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan = relabel.build_relabel_plan(
+        _review_dir(tmp_path), tmp_path, archive_check=False
+    )
+    clock = _FakeClock()
+    limiter = QuotaLimiter(55, clock=clock.time, sleep=clock.sleep)
+    monkeypatch.setattr(gmail_api, "_QUOTA_LIMITER", limiter)
+    service = _fake_service()
+    result = relabel.apply_relabel_plan(service, plan, exports_dir=tmp_path)
+    assert result.labeled == 3
+    assert result.created == 1
+    # labels.list (1) + b1 list (5) leaves 49 of the 55 budget, so
+    # b1's modify (50) waits; then b2's modify and c's list wait in
+    # turn as the window slides.
+    assert clock.slept == [60.0, 60.0, 60.0]
 
 
 def test_apply_relabel_skips_failed_list(tmp_path: Path) -> None:

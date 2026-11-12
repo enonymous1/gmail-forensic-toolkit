@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import base64
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
 
+from gmail_toolkit import gmail_api
+
 
 @pytest.fixture(autouse=True)
-def _no_auto_log(monkeypatch: pytest.MonkeyPatch) -> None:
+def _no_auto_log(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Per-run log files stay off for the suite.
 
     The CLI writes one log file per run under logs/ unless
@@ -17,8 +20,17 @@ def _no_auto_log(monkeypatch: pytest.MonkeyPatch) -> None:
     the repo root — without this, every CLI test would leave a file
     behind. Tests for the auto-log behaviour itself set the variable
     back to "1" and chdir into a tmp dir.
+
+    The same fixture clears the process-wide quota limiter: a CLI
+    test installs a real one, and without the reset it would pace
+    the rest of the suite for real (the limiter's clock is wall
+    time). Tests that need a limiter install their own (fake-clock)
+    one.
     """
     monkeypatch.setenv("GMAIL_AUTO_LOG", "0")
+    gmail_api._QUOTA_LIMITER = None
+    yield
+    gmail_api._QUOTA_LIMITER = None
 
 
 def encode_body(text: str) -> str:

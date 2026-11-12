@@ -903,7 +903,15 @@ raised at once. Each attempt waits up to 120 seconds for a response
 network timeout instead of the server's real answer. Page sizes, batch sizes,
 and retry budgets live in one `Settings` dataclass
 (`src/gmail_toolkit/settings.py`) that embedding callers can pass to the
-API wrappers; the CLI uses its defaults.
+API wrappers; the CLI uses its defaults. Quota is paced the same way:
+every call books its published cost (list/get 5, label writes 5,
+batchModify 50, a batch call 5 per sub-request) against a rolling
+60-second budget of 4,800 units/min — 80% of Google's 6,000 per-user
+limit — and the tool waits instead of sending a call that would
+cross it, so it cannot trip the limit on its own. The pacer only
+sees this process's calls; your phone and the web UI share the same
+bucket, which is why the budget sits below the limit. Set
+`GMAIL_QUOTA_UNITS_PER_MINUTE` to change the budget.
 
 Project layout:
 

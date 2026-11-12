@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.51.0 — 2026-11-12
+
+- **Client-side quota pacing.** Every Gmail API call now books
+  its published cost (list/get 5, label writes 5, batchModify 50,
+  a batch call 5 per sub-request) against a rolling 60-second
+  budget of **4,800 units/min — 80% of Google's 6,000 per-user
+  limit** — and waits instead of sending a call that would cross
+  it, so the tool cannot trip the limit on its own. The pacer
+  lives in the retry helper every call goes through, so it covers
+  all live commands, and a single call bigger than the budget is
+  sent anyway rather than waited on forever. It can only see this
+  process's calls; the account's other clients share the same
+  bucket, which is why the budget sits below the limit. The
+  server refusal plus the 2.50.4 retry stay as the backstop.
+  Override with `GMAIL_QUOTA_UNITS_PER_MINUTE`.
+
 ## 2.50.4 — 2026-11-12
 
 - **A 403 that means "slow down" is retried.** Google returns quota

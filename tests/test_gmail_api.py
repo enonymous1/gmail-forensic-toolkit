@@ -9,7 +9,9 @@ from types import SimpleNamespace
 import pytest
 from googleapiclient.errors import HttpError
 
+from gmail_toolkit import gmail_api
 from gmail_toolkit.gmail_api import (
+    QuotaLimiter,
     batch_get_messages,
     execute_with_retry,
     get_or_create_label,
@@ -17,6 +19,130 @@ from gmail_toolkit.gmail_api import (
     modify_messages,
 )
 from tests.conftest import FakeService, make_payload
+
+
+class _FakeClock:
+    """A clock whose sleep advances time instead of waiting."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+        self.slept: list[float] = []
+
+    def time(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.now += seconds
+
+
+def _limiter(budget: int, clock: _FakeClock) -> QuotaLimiter:
+    return QuotaLimiter(budget, clock=clock.time, sleep=clock.sleep)
+
+
+def test_quota_limiter_lets_calls_within_budget_through() -> None:
+    clock = _FakeClock()
+    limiter = _limiter(100, clock)
+    limiter.acquire(50)
+    limiter.acquire(50)
+    assert clock.slept == []
+
+
+def test_quota_limiter_waits_for_the_oldest_entry_to_expire() -> None:
+    clock = _FakeClock()
+    limiter = _limiter(100, clock)
+    limiter.acquire(60)
+    limiter.acquire(40)
+    limiter.acquire(10)
+    # 60 + 40 + 10 > 100, so the third call waits until the first
+    # entry (booked at t=1000) falls out of the 60s window.
+    assert clock.slept == [60.0]
+    assert clock.now == 1060.0
+
+
+def test_quota_limiter_forgets_entries_older_than_a_minute() -> None:
+    clock = _FakeClock()
+    limiter = _limiter(100, clock)
+    limiter.acquire(90)
+    clock.now += 61.0
+    limiter.acquire(90)
+    assert clock.slept == []
+
+
+def test_quota_limiter_allows_a_single_call_over_budget() -> None:
+    clock = _FakeClock()
+    limiter = _limiter(100, clock)
+    limiter.acquire(500)
+    assert clock.slept == []
+
+
+def test_execute_with_retry_paces_by_operation_cost() -> None:
+    clock = _FakeClock()
+    limiter = _limiter(60, clock)
+    calls = {"count": 0}
+
+    def run():
+        calls["count"] += 1
+        return "ok"
+
+    assert (
+        execute_with_retry(run, operation="messages.batchModify", limiter=limiter)
+        == "ok"
+    )
+    # 50 + 50 > 60, so the second modify waits for the first to age out.
+    assert (
+        execute_with_retry(run, operation="messages.batchModify", limiter=limiter)
+        == "ok"
+    )
+    assert calls["count"] == 2
+    assert clock.slept == [60.0]
+
+
+def test_execute_with_retry_does_not_pace_unknown_operations() -> None:
+    clock = _FakeClock()
+    limiter = _limiter(10, clock)
+    assert (
+        execute_with_retry(lambda: "ok", operation="calendar.list", limiter=limiter)
+        == "ok"
+    )
+    assert (
+        execute_with_retry(lambda: "ok", operation="calendar.list", limiter=limiter)
+        == "ok"
+    )
+    assert clock.slept == []
+
+
+def test_execute_with_retry_explicit_cost_beats_the_table() -> None:
+    clock = _FakeClock()
+    limiter = _limiter(100, clock)
+    assert (
+        execute_with_retry(
+            lambda: "ok", operation="messages.list", quota_cost=96, limiter=limiter
+        )
+        == "ok"
+    )
+    # 96 + 5 (the table cost for messages.list) > 100.
+    assert (
+        execute_with_retry(lambda: "ok", operation="messages.list", limiter=limiter)
+        == "ok"
+    )
+    assert clock.slept == [60.0]
+
+
+def test_batch_get_paces_per_sub_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = _FakeClock()
+    monkeypatch.setattr(gmail_api, "_QUOTA_LIMITER", _limiter(600, clock))
+    messages = {
+        f"m{i}": make_payload(message_id=f"m{i}", subject=f"Msg {i}")
+        for i in range(150)
+    }
+    service = FakeService(messages=messages)
+    assert len(batch_get_messages(service, list(messages))) == 150
+    # Two chunks: 100 x 5 = 500, then 50 x 5 = 250; 500 + 250 > 600,
+    # so the second chunk waits for the first to age out.
+    assert clock.slept == [60.0]
 
 
 def _http_error(status: int) -> HttpError:

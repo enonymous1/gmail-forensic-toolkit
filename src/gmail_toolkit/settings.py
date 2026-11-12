@@ -23,6 +23,14 @@ class Settings:
     batch_request_size: int = 100
     max_attempts: int = 3
     retry_base_delay_seconds: float = 1.0
+    # Quota pacing: the per-minute budget this process holds itself
+    # to, in Gmail API units. Google's per-user limit is 6,000
+    # units/min; 4,800 is 80% of that, leaving headroom for the
+    # account's other clients (phone, web UI). The pacer waits
+    # instead of sending a call that would cross the budget, so the
+    # tool cannot trip the limit on its own. Set
+    # GMAIL_QUOTA_UNITS_PER_MINUTE to override.
+    quota_units_per_minute: int = 4800
     # Per-request socket timeout for the Google API transport. The
     # googleapiclient default is 60s; the filters list for a large
     # account takes ~65s to answer (and then 503s), so 60s fires

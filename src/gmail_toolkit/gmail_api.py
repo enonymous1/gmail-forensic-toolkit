@@ -37,6 +37,97 @@ RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
 # 429, so it must be detected from the error body, not the status.
 _RATE_LIMIT_REASONS = frozenset({"rateLimitExceeded", "userRateLimitExceeded"})
 
+# Quota cost of one call, by operation name (Google's published
+# costs: list/get 5, label writes 5, batchModify 50, filters list
+# 1). A batch call costs 5 per sub-request, so its cost is passed
+# explicitly instead of looked up here. Unknown operations cost 0:
+# they are not Gmail calls (or their cost is unknown) and are
+# neither counted nor paced.
+_QUOTA_COSTS = {
+    "messages.list": 5,
+    "messages.get": 5,
+    "messages.getMetadata": 5,
+    "messages.batchGet": 5,
+    "messages.batchModify": 50,
+    "labels.list": 1,
+    "labels.get": 1,
+    "labels.create": 5,
+    "labels.delete": 5,
+    "labels.patch": 5,
+    "settings.filters.list": 1,
+}
+
+
+class QuotaLimiter:
+    """Paces Gmail API calls so one process stays under a unit budget.
+
+    Tracks units spent in a rolling 60-second window. :meth:`acquire`
+    waits instead of sending a call that would cross the budget, so
+    the tool cannot trip the per-minute limit on its own. It can only
+    see this process's calls — the account's other clients (phone,
+    web UI) share the same bucket, which is why the budget sits at
+    80% of Google's limit rather than at it. The server refusal plus
+    the retryer stay as the backstop for anything outside this
+    process.
+    """
+
+    def __init__(
+        self,
+        units_per_minute: int,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self.units_per_minute = units_per_minute
+        self._clock = clock
+        self._sleep = sleep
+        self._spent: list[tuple[float, int]] = []
+
+    def acquire(self, cost: int) -> None:
+        """Wait until *cost* units fit in the last minute, then book them."""
+        if cost <= 0 or self.units_per_minute <= 0:
+            return
+        now = self._clock()
+        if cost > self.units_per_minute:
+            # A single call bigger than the whole budget cannot be
+            # paced below it — send it rather than wait forever.
+            logger.warning(
+                "Quota cost %d exceeds the %d/min budget; sending anyway",
+                cost,
+                self.units_per_minute,
+            )
+            self._spent.append((now, cost))
+            return
+        while True:
+            now = self._clock()
+            cutoff = now - 60.0
+            self._spent = [(t, u) for t, u in self._spent if t > cutoff]
+            used = sum(u for _, u in self._spent)
+            if used + cost <= self.units_per_minute:
+                self._spent.append((now, cost))
+                return
+            wait = self._spent[0][0] + 60.0 - now
+            logger.info(
+                "Quota pacing: waiting %.1fs for %d unit(s) "
+                "(%d/%d used in the last minute)",
+                wait,
+                cost,
+                used,
+                self.units_per_minute,
+            )
+            self._sleep(max(wait, 0.0))
+
+
+# The limiter for this process, installed once by the CLI. None
+# means no pacing (library callers and tests opt in explicitly).
+_QUOTA_LIMITER: QuotaLimiter | None = None
+
+
+def set_quota_limiter(limiter: QuotaLimiter | None) -> None:
+    """Install (or clear) the process-wide quota limiter."""
+    global _QUOTA_LIMITER
+    _QUOTA_LIMITER = limiter
+
 
 def _rate_limit_error(exc: HttpError) -> bool:
     """Whether *exc* is a 403 quota error (retryable) rather than a denial."""
@@ -90,6 +181,8 @@ def execute_with_retry(
     sleep: Callable[[float], None] = time.sleep,
     settings: Settings | None = None,
     operation: str = "",
+    quota_cost: int | None = None,
+    limiter: QuotaLimiter | None = None,
 ) -> T:
     """Execute *execute*, retrying transient Gmail failures with backoff.
 
@@ -111,14 +204,24 @@ def execute_with_retry(
     operation and the timing only — never request or response
     bodies — so it is safe to keep as a review record. Pass
     ``--log-file`` to write it to a file.
+
+    Quota pacing: before every attempt (including retries, which are
+    billable calls too) the process-wide limiter — or *limiter* when
+    given — books the call's cost, waiting first if the last minute
+    is already spent. The cost comes from *quota_cost* when given,
+    else the per-operation table; unknown operations cost 0.
     """
     if settings is not None:
         max_attempts = settings.max_attempts
         base_delay_seconds = settings.retry_base_delay_seconds
+    effective_limiter = limiter if limiter is not None else _QUOTA_LIMITER
+    cost = quota_cost if quota_cost is not None else _QUOTA_COSTS.get(operation, 0)
     attempt = 0
     started = time.monotonic()
     while True:
         attempt += 1
+        if effective_limiter is not None:
+            effective_limiter.acquire(cost)
         try:
             result = execute()
         except _RETRYABLE_EXCEPTIONS as exc:
@@ -347,7 +450,13 @@ def _batch_execute(
     batch = builder()
     for index, request in enumerate(requests):
         batch.add(request, callback=_callback, request_id=str(index))
-    execute_with_retry(batch.execute, settings=settings, operation="messages.batchGet")
+    execute_with_retry(
+        batch.execute,
+        settings=settings,
+        operation="messages.batchGet",
+        # One batch call costs 5 units per sub-request it carries.
+        quota_cost=5 * len(requests),
+    )
     return [
         collected.get(
             str(index), (None, RuntimeError("Batch request produced no result"))

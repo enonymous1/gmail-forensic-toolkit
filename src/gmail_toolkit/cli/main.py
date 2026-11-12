@@ -11,6 +11,8 @@ from pathlib import Path
 import typer
 
 from .. import __version__
+from ..gmail_api import QuotaLimiter, set_quota_limiter
+from ..settings import DEFAULT_SETTINGS
 from . import (
     archive_sender,
     batch_archive,
@@ -139,6 +141,27 @@ def _version_callback(value: bool) -> None:
         raise typer.Exit()
 
 
+def _install_quota_limiter() -> None:
+    """Install the process-wide quota limiter (4,800 units/min).
+
+    ``GMAIL_QUOTA_UNITS_PER_MINUTE`` overrides the budget; a bad
+    value warns and falls back to the default rather than killing
+    the command.
+    """
+    budget = DEFAULT_SETTINGS.quota_units_per_minute
+    raw = os.environ.get("GMAIL_QUOTA_UNITS_PER_MINUTE")
+    if raw is not None:
+        try:
+            budget = int(raw)
+        except ValueError:
+            typer.echo(
+                f"Warning: GMAIL_QUOTA_UNITS_PER_MINUTE={raw!r} is not a "
+                f"number; using {budget}/min.",
+                err=True,
+            )
+    set_quota_limiter(QuotaLimiter(budget))
+
+
 @app.callback()
 def _callback(
     version: bool = typer.Option(
@@ -178,6 +201,9 @@ def _callback(
         format="%(levelname)s %(name)s: %(message)s",
         force=True,
     )
+    # Pace Gmail API calls so this process cannot trip the
+    # per-minute quota on its own (waits instead of sending).
+    _install_quota_limiter()
     if log_file is not None:
         # Explicit path: the durable review record, as before.
         toolkit_logger = _attach_log_file(log_file, verbose=verbose)

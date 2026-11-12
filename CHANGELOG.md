@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.51.3 — 2026-11-12
+
+- **Label lookup normalizes separators, not just case.** The
+  full relabel finished on 2.51.2 except one sender:
+  `noreply@vendetta-online.com` was skipped on a create 409 for
+  brand "Vendetta-Online". The brand label already exists live —
+  as **"Vendetta Online"** (space) — and Gmail treats the two
+  names as one label, but the lookup only casefolded, so it
+  missed it and the re-list after the 409 missed it again. Label
+  names are now compared casefolded with every non-alphanumeric
+  character stripped (Unicode letters and digits kept, so "Café"
+  stays distinct from "Cafe"), in the relabel's live-label map
+  and in `get_or_create_label`, which had the same gap.
+
 ## 2.51.2 — 2026-11-12
 
 - **A quota refusal now waits out the minute, and batch fetches

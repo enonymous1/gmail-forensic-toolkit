@@ -432,6 +432,14 @@ def test_get_or_create_label_reuses_existing_and_creates_missing():
     assert service.labels_api.created[0]["name"] == "Archive-Brands/Y"
 
 
+def test_get_or_create_label_matches_separator_variant() -> None:
+    # Live "Vendetta Online" (space) is the same label as
+    # "Vendetta-Online" (hyphen) by Gmail's uniqueness rule.
+    service = FakeService(labels=[{"id": "label-1", "name": "Vendetta Online"}])
+    assert get_or_create_label(service, "Vendetta-Online") == "label-1"
+    assert service.labels_api.created == []
+
+
 def test_modify_messages_chunks_and_counts():
     service = FakeService()
     ids = [f"msg-{index}" for index in range(5)]

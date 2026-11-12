@@ -277,6 +277,47 @@ def test_apply_relabel_reuses_case_variant_brand_label(tmp_path: Path) -> None:
     ]
 
 
+def test_apply_relabel_reuses_separator_variant_brand_label(
+    tmp_path: Path,
+) -> None:
+    # Live "Vendetta Online" (space) is the same label as the plan's
+    # "Vendetta-Online" (hyphen): the 2026-11-12 full run skipped
+    # this sender on a create 409 because the lookup only casefolded.
+    review = tmp_path / "brand-label-review"
+    review.mkdir()
+    with (review / "labels-to-remove.csv").open("w", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["brand", "label", "messages", "reason"])
+        writer.writerow(
+            [
+                "Vendetta-Online",
+                "Vendetta Online <noreply@vendetta-online.com>",
+                "5",
+                "per-sender label",
+            ]
+        )
+    with (review / "labels-to-create.csv").open("w", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["brand"])
+        # Vendetta-Online is NOT in the create set (the recommendation
+        # kept the live "Vendetta Online" label), so the remove row
+        # is a delete row and the sender is in the relabel plan.
+    plan = relabel.build_relabel_plan(review, tmp_path, archive_check=False)
+    service = FakeService(
+        labels=[{"id": "L-V", "name": "Vendetta Online"}],
+        pages_by_query={
+            "from:noreply@vendetta-online.com": {
+                None: {"messages": [{"id": "m1"}, {"id": "m2"}]}
+            }
+        },
+    )
+    result = relabel.apply_relabel_plan(service, plan, exports_dir=tmp_path)
+    assert result.created == 0
+    assert result.labeled == 2
+    assert result.skipped == []
+    assert service.labels_api.created == []
+
+
 def test_apply_relabel_create_409_relists_and_reuses(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

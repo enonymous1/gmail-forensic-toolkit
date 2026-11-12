@@ -57,6 +57,7 @@ from pathlib import Path
 from googleapiclient.errors import HttpError
 
 from .gmail_api import (
+    _normalize_label_name,
     create_label,
     list_labels,
     list_message_ids,
@@ -323,15 +324,17 @@ class RelabelResult:
 
 
 def _live_label_ids(service: GmailService) -> dict[str, str]:
-    """Live label name -> id, keyed casefolded.
+    """Live label name -> id, keyed by the normalized name.
 
-    Gmail treats label names as case-insensitive for uniqueness: a
-    label can exist live as "USPS" while the plan names the brand
-    "Usps" (the filter import reused the existing casing). An
-    exact-name lookup misses it and the create then fails 409.
+    Gmail treats label names as case-insensitive for uniqueness and
+    equates separators: a label can exist live as "USPS" while the
+    plan names the brand "Usps" (the filter import reused the
+    existing casing), or as "Vendetta Online" while the plan says
+    "Vendetta-Online". A plain lookup misses both and the create
+    then fails 409.
     """
     return {
-        str(item.get("name", "")).casefold(): str(item.get("id", ""))
+        _normalize_label_name(str(item.get("name", ""))): str(item.get("id", ""))
         for item in list_labels(service)
         if item.get("id")
     }
@@ -382,7 +385,7 @@ def apply_relabel_plan(
     live = _live_label_ids(service)
     remove_ids: list[str] = []
     for name in plan.remove_labels:
-        label_id = live.get(name.casefold())
+        label_id = live.get(_normalize_label_name(name))
         if label_id is None:
             logger.warning("Skipped remove label: label not found: %r", name)
             result.skipped.append(f"remove label: label not found: {name!r}")
@@ -399,7 +402,7 @@ def apply_relabel_plan(
         logger.warning(note)
         result.skipped.append(note)
     for op in plan.senders:
-        brand_id = live.get(op.brand.casefold())
+        brand_id = live.get(_normalize_label_name(op.brand))
         if brand_id is None:
             started = time.monotonic()
             try:
@@ -408,11 +411,12 @@ def apply_relabel_plan(
                 status = _skippable_status(exc)
                 raw_status = getattr(getattr(exc, "resp", None), "status", None)
                 if raw_status == 409:
-                    # The label exists under a different casing (or was
-                    # created between the list and this call). Re-list
-                    # and look again before giving up on the sender.
+                    # The label exists under a different casing or
+                    # separators (or was created between the list and
+                    # this call). Re-list and look again before
+                    # giving up on the sender.
                     live = _live_label_ids(service)
-                    brand_id = live.get(op.brand.casefold())
+                    brand_id = live.get(_normalize_label_name(op.brand))
                     if brand_id is not None:
                         logger.info("Brand label %r already exists, reused", op.brand)
                     else:
@@ -439,7 +443,7 @@ def apply_relabel_plan(
                     )
                     continue
             else:
-                live[op.brand.casefold()] = brand_id
+                live[_normalize_label_name(op.brand)] = brand_id
                 logger.info(
                     "Created label %r (%.2fs)", op.brand, time.monotonic() - started
                 )
@@ -498,7 +502,7 @@ def apply_relabel_plan(
         removed = ", ".join(
             name
             for name in plan.remove_labels
-            if live.get(name.casefold()) in effective_remove
+            if live.get(_normalize_label_name(name)) in effective_remove
         )
         if removed:
             logger.info(

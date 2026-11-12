@@ -763,12 +763,30 @@ def create_label(
     return str(created["id"])
 
 
+def _normalize_label_name(name: str) -> str:
+    """The key Gmail compares label names by: casefolded, separators stripped.
+
+    Gmail treats label names as case-insensitive for uniqueness, and
+    it also equates separators: a label live as "Vendetta Online"
+    conflicts with a create of "Vendetta-Online" (observed live
+    2026-11-12 — the create 409'd, and the casefold-only lookup
+    missed it, so the sender was skipped). Keeping Unicode letters
+    and digits and stripping everything else matches that rule
+    without conflating accented names ("Café" stays distinct from
+    "Cafe"). Two names that normalize the same cannot both exist
+    live, so the key is unambiguous.
+    """
+    return "".join(ch for ch in name.casefold() if ch.isalnum())
+
+
 def get_or_create_label(
     service: GmailService, label_name: str, settings: Settings | None = None
 ) -> str:
     """Return the ID of *label_name*, creating the label if it is missing."""
     for label in list_labels(service, settings):
-        if str(label.get("name", "")).lower() == label_name.lower():
+        if _normalize_label_name(str(label.get("name", ""))) == _normalize_label_name(
+            label_name
+        ):
             return str(label["id"])
 
     return create_label(service, label_name, settings=settings)

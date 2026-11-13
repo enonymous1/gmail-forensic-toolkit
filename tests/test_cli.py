@@ -25,7 +25,7 @@ def test_cli_help_and_version():
     assert runner.invoke(app, ["scrape", "--help"]).exit_code == 0
     result = runner.invoke(app, ["--version"])
     assert result.exit_code == 0
-    assert "gmail-toolkit 2.55.0" in result.output
+    assert "gmail-toolkit 2.56.0" in result.output
 
 
 def test_log_file_records_api_calls(monkeypatch, tmp_path):
@@ -131,7 +131,7 @@ def test_log_file_has_run_header(monkeypatch, tmp_path):
     assert result.exit_code == 0, result.output
     content = log_path.read_text(encoding="utf-8")
     assert "Run started" in content
-    assert "version 2.55.0" in content
+    assert "version 2.56.0" in content
 
 
 def test_command_words():
@@ -174,22 +174,22 @@ def _invoke_filters_list(monkeypatch, tmp_path):
 
 
 def test_auto_log_file_created_per_run(monkeypatch, tmp_path):
-    """Without --log-file, a run writes its own file under logs/."""
+    """Without --log-file, a run writes its own file under logs/<command>/."""
     import re
 
     monkeypatch.setenv("GMAIL_AUTO_LOG", "1")
     result = _invoke_filters_list(monkeypatch, tmp_path)
     assert result.exit_code == 0, result.output
-    logs_dir = tmp_path / "logs"
+    logs_dir = tmp_path / "logs" / "filters" / "list"
     assert logs_dir.is_dir()
     files = list(logs_dir.iterdir())
     assert len(files) == 1
-    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}-\d{6}-filters-list\.log", files[0].name)
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}-\d{6}\.log", files[0].name)
     content = files[0].read_text(encoding="utf-8")
     assert "Run started" in content
-    assert "version 2.55.0" in content
+    assert "version 2.56.0" in content
     assert "settings.filters.list" in content
-    assert "Logging to logs/" in result.output
+    assert "Logging to logs/filters/list/" in result.output
 
 
 def test_quota_limiter_installed_by_cli(monkeypatch, tmp_path):

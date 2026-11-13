@@ -71,16 +71,17 @@ def _command_words(argv: list[str]) -> list[str]:
 def _auto_log_path(argv: list[str]) -> Path | None:
     """Per-run log file for *argv*, or None when no command was given.
 
-    ``logs/<timestamp>-<command>.log`` in the working directory, so
-    one file holds one run and runs never mix. The timestamp is local
-    time, seconds included, so two runs in the same minute still get
+    ``logs/<command>/<timestamp>.log`` in the working directory, so
+    one file holds one run, runs never mix, and each command's
+    history sits in its own directory. The timestamp is local time,
+    seconds included, so two runs in the same minute still get
     different files.
     """
     words = _command_words(argv)
     if not words:
         return None
     stamp = datetime.now().strftime("%Y-%m-%d-%H%M%S")
-    return Path("logs") / f"{stamp}-{'-'.join(words)}.log"
+    return Path("logs").joinpath(*words) / f"{stamp}.log"
 
 
 def _auto_log_enabled() -> bool:
@@ -187,7 +188,7 @@ def _callback(
             "and its outcome). The file always gets DEBUG records, even "
             "without --verbose; stderr stays at WARNING unless --verbose. "
             "Without this option each run logs to its own file under "
-            "logs/ instead (logs/<timestamp>-<command>.log); set "
+            "logs/ instead (logs/<command>/<timestamp>.log); set "
             "GMAIL_AUTO_LOG=0 to turn that off."
         ),
     ),

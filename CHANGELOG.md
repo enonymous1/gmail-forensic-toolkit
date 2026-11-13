@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.56.0 — 2026-11-12
+
+- **Per-run logs nest by command.** The auto log files all landed
+  in one flat `logs/` directory (`<timestamp>-<command>.log`),
+  which gets noisy fast once every command logs every run. They
+  now nest by command path — `logs/archive/recent/<timestamp>.log`,
+  `logs/messages/relabel/<timestamp>.log`,
+  `logs/labels/cleanup/<timestamp>.log` — so each command's history
+  sits in its own directory and the filename is just the timestamp.
+  Explicit `--log-file` paths are untouched, and existing flat
+  files stay where they are (no migration). The parent directories
+  already existed because `_attach_log_file` creates them, so this
+  is a one-line change to `_auto_log_path`.
+
 ## 2.55.0 — 2026-11-12
 
 - **`archive recent --label` files skipped messages too.** The

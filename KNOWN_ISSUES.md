@@ -66,9 +66,15 @@ so they are unverified until they are:
 - `organize apply` (the dry run was exercised; the live apply was
   not). Run `organize apply --dry-run` first, as in `WORKFLOW.md`.
 - Live Gmail archive and Calendar export (`archive contact`,
-  `archive recent`, `calendar export`). All prior work on this account
-  was offline Takeout import, except the labels cleanup, which ran
-  live to completion (renames, creates, and deletes — see
-  `CHANGELOG.md`). The smallest first live archive run is
+  `calendar export`). The first live `archive recent` ran
+  2026-11-12 (one message, Shure headphones) and a `--limit 1000`
+  run followed on 2026-11-13 — it crashed on a quota burst
+  (2,375 units in ~7s, 634 of 1,000 fetches refused), which the
+  2.57.0 token bucket fixes; the re-run is pending the 2.58.0
+  install. `archive contact` and `calendar export` have still never
+  run live. All prior work on this account was offline Takeout
+  import, except the labels cleanup, which ran live to completion
+  (renames, creates, and deletes — see `CHANGELOG.md`). The
+  smallest first live archive run is
   `archive recent --limit 1 --save-eml`: one newest message, skipped
   outright if it is already archived.

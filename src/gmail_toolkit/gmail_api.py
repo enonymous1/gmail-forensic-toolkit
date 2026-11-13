@@ -310,13 +310,21 @@ def _list_messages(
     query: str | None,
     request_size: int,
     page_token: str | None,
+    label_ids: list[str] | None = None,
 ) -> Any:
-    return (
-        service.users()
-        .messages()
-        .list(userId="me", q=query, maxResults=request_size, pageToken=page_token)
-        .execute()
-    )
+    kwargs: dict[str, Any] = {
+        "userId": "me",
+        "q": query,
+        "maxResults": request_size,
+        "pageToken": page_token,
+    }
+    if label_ids is not None:
+        # Exact, unlike a `label:<name>` search query: label names
+        # carry spaces, slashes, tildes and apostrophes, and the
+        # search parser splits on them. Only set when asked, so a
+        # plain query list sends exactly the parameters it always did.
+        kwargs["labelIds"] = label_ids
+    return service.users().messages().list(**kwargs).execute()
 
 
 def iter_pages(
@@ -366,8 +374,14 @@ def list_message_ids(
     max_results: int | None = None,
     page_size: int | None = None,
     settings: Settings | None = None,
+    label_ids: list[str] | None = None,
 ) -> list[str]:
-    """Return message IDs for *query*, following every page of results."""
+    """Return message IDs for *query*, following every page of results.
+
+    With *label_ids* set, only messages carrying one of those labels
+    are returned (the API's exact label filter — a ``label:<name>``
+    search query cannot express names with spaces or punctuation).
+    """
     if max_results is not None and max_results <= 0:
         return []
     effective_page_size = (
@@ -377,7 +391,7 @@ def list_message_ids(
     )
     message_ids: list[str] = []
     for page in iter_pages(
-        partial(_list_messages, service, query),
+        partial(_list_messages, service, query, label_ids=label_ids),
         "messages",
         max_results=max_results,
         page_size=effective_page_size,

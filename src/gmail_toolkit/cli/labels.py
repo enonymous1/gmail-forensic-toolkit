@@ -421,5 +421,88 @@ def cleanup(
             typer.echo(f"  ... and {len(result.skipped) - 20} more")
 
 
+@app.command()
+def merge(
+    plan_output: Path | None = typer.Option(
+        None,
+        "--plan-output",
+        help=(
+            "Write the full plan to this CSV (one row per operation: "
+            "survivor, loser, message count) so the changes can be "
+            "reviewed before an apply."
+        ),
+    ),
+    details_path: Path | None = typer.Option(
+        None,
+        "--details",
+        help=(
+            "Joined label details JSON to take message counts from "
+            "(the file `labels details` writes). Defaults to "
+            "exports/labels/details/joined_label_details.json when it "
+            "exists; otherwise the counts are fetched live for every "
+            "label."
+        ),
+    ),
+    apply: bool = typer.Option(
+        False,
+        "--apply",
+        help=(
+            "Execute the plan: move each loser label's messages to "
+            "its survivor with batchModify, then delete the loser. "
+            "Without it, only the plan is printed (and written, with "
+            "--plan-output) and nothing changes."
+        ),
+    ),
+) -> None:
+    """Merge duplicate labels into one canonical label per brand.
+
+    Detects the pairs from the live label list (two labels that
+    normalize to the same name: the same brand under two spellings,
+    e.g. ``Home Depot`` and ``Homedepot``), moves each loser label's
+    messages to the survivor, and deletes the loser. The survivor is
+    the canonical spelling (see ``branding.CANONICAL_BRAND_NAMES``),
+    so the pair cannot re-form on the next relabel or archive run.
+    Every other empty user label is deleted too; empty system labels
+    are excluded and named in the plan. A label Gmail refuses with
+    HTTP 400 or 404 is skipped with a note and the run continues, so
+    one bad label cannot abort the rest. Each delete re-checks the
+    label is still empty before deleting it.
+    """
+    from ..labels_merge import (
+        apply_merge_plan,
+        build_merge_plan,
+        merge_plan_summary,
+        write_merge_plan_csv,
+    )
+
+    service = get_gmail_service()
+    try:
+        plan = build_merge_plan(service, details_path=details_path)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    if plan_output is not None:
+        written = write_merge_plan_csv(plan, plan_output)
+        typer.echo(f"Plan written to {written}")
+    for line in merge_plan_summary(plan):
+        typer.echo(line)
+    if not plan.merges and not plan.deletes and not plan.empty_deletes:
+        return
+    if not apply:
+        typer.echo("\nPlan only — re-run with --apply to execute it.")
+        return
+    typer.echo("\nApplying the plan...")
+    result = apply_merge_plan(service, plan)
+    typer.echo(
+        f"\n{result.moved:,} message(s) moved, {result.merged} label(s) "
+        f"merged, {result.deleted} label(s) deleted."
+    )
+    if result.skipped:
+        typer.echo(f"{len(result.skipped)} skipped:")
+        for note in result.skipped[:20]:
+            typer.echo(f"  {note}")
+        if len(result.skipped) > 20:
+            typer.echo(f"  ... and {len(result.skipped) - 20} more")
+
+
 if __name__ == "__main__":
     app()

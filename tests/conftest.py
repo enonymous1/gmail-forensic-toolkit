@@ -97,7 +97,9 @@ class FakeMessages:
 
     ``pages_by_query`` maps a search query to its own pageToken-keyed
     pages, so a test can give different senders different results;
-    a query not in it falls back to ``pages``. ``list_errors`` maps
+    a query not in it falls back to ``pages``. ``pages_by_label_ids``
+    does the same keyed by the labelIds tuple, for listing the
+    messages under one label. ``list_errors`` maps
     a query to the exception its list call raises, and
     ``batch_modify_errors`` maps a chunk's first message id to the
     exception its batchModify raises (stable across retries, which
@@ -110,6 +112,9 @@ class FakeMessages:
         messages: dict[str, dict[str, Any]] | None = None,
         raw_messages: dict[str, str] | None = None,
         pages_by_query: (dict[str, dict[str | None, dict[str, Any]]] | None) = None,
+        pages_by_label_ids: (
+            dict[tuple[str, ...], dict[str | None, dict[str, Any]]] | None
+        ) = None,
         list_errors: dict[str, Exception] | None = None,
         batch_modify_errors: dict[str, Exception] | None = None,
         get_errors: dict[str, Exception] | None = None,
@@ -121,6 +126,7 @@ class FakeMessages:
         # id -> base64url raw payload, returned when get(format="raw").
         self.raw_messages = raw_messages or {}
         self.pages_by_query = pages_by_query or {}
+        self.pages_by_label_ids = pages_by_label_ids or {}
         self.list_errors = list_errors or {}
         self.batch_modify_errors = batch_modify_errors or {}
         # get_errors fails every get for the id; get_fail_once fails
@@ -142,6 +148,14 @@ class FakeMessages:
         once = self.list_fail_once.pop(query, None)
         if once is not None:
             return _Request(None, error=once)
+        label_ids = kwargs.get("labelIds")
+        if label_ids is not None:
+            label_pages = self.pages_by_label_ids.get(tuple(label_ids))
+            if label_pages is not None:
+                page = label_pages.get(kwargs.get("pageToken"))
+                if page is None:
+                    page = {"messages": []}
+                return _Request(page)
         query_pages = self.pages_by_query.get(query) if query else None
         if query_pages is not None:
             page = query_pages.get(kwargs.get("pageToken"))
@@ -363,6 +377,9 @@ class FakeService:
         filters: list[dict[str, Any]] | None = None,
         label_call_errors: dict[str, Exception] | None = None,
         pages_by_query: (dict[str, dict[str | None, dict[str, Any]]] | None) = None,
+        pages_by_label_ids: (
+            dict[tuple[str, ...], dict[str | None, dict[str, Any]]] | None
+        ) = None,
         list_errors: dict[str, Exception] | None = None,
         batch_modify_errors: dict[str, Exception] | None = None,
         get_errors: dict[str, Exception] | None = None,
@@ -374,6 +391,7 @@ class FakeService:
             messages,
             raw_messages,
             pages_by_query,
+            pages_by_label_ids,
             list_errors,
             batch_modify_errors,
             get_errors,

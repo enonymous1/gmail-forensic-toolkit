@@ -219,6 +219,25 @@ def test_list_message_ids_truncates_oversized_page_and_stops_on_repeat():
     assert list_message_ids(looping) == ["a", "b"]
 
 
+def test_list_message_ids_by_label_ids():
+    # The merge lists a loser's messages by label ID, not by a
+    # `label:<name>` query: names carry spaces and punctuation the
+    # search parser splits on. A plain list sends no labelIds.
+    service = FakeService(
+        pages_by_label_ids={
+            ("Label_9",): {
+                None: {"messages": [{"id": "a"}, {"id": "b"}], "nextPageToken": "p2"},
+                "p2": {"messages": [{"id": "c"}]},
+            }
+        }
+    )
+    assert list_message_ids(service, label_ids=["Label_9"]) == ["a", "b", "c"]
+    assert service.messages_api.list_calls[0].get("labelIds") == ["Label_9"]
+    plain = FakeService(pages={None: {"messages": [{"id": "a"}]}})
+    assert list_message_ids(plain) == ["a"]
+    assert "labelIds" not in plain.messages_api.list_calls[0]
+
+
 def test_execute_with_retry_retries_transient_then_succeeds():
     attempts = {"count": 0}
 

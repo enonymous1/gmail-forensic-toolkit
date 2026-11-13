@@ -6,13 +6,136 @@ import json
 from email.utils import parseaddr
 from pathlib import Path
 
+from .gmail_api import _normalize_label_name
+
 DEFAULT_BRANDS: dict[str, str] = {
     "google.com": "Google",
     "microsoft.com": "Microsoft",
     "github.com": "GitHub",
     "apple.com": "Apple",
     "amazon.com": "Amazon",
+    # Canonical pins (2.59.0): each domain below once derived the
+    # squashed form of a brand that also exists live under its
+    # as-written name (``homedepot.com`` -> ``Homedepot`` alongside
+    # ``Home Depot``), so the two labels split one brand's mail. The
+    # pin makes both the bare-domain and the display-name form
+    # resolve to the survivor, and `brands suggest` skips the domain
+    # instead of re-suggesting the squashed name. The canonical
+    # spellings themselves live in CANONICAL_BRAND_NAMES, which also
+    # covers senders the map cannot reach (a display name in the
+    # loser form, a brands file that still maps the domain to the
+    # squashed form).
+    "homedepot.com": "Home Depot",
+    "pizzahut.com": "Pizza Hut",
+    "papajohns.com": "Papa Johns",
+    "underarmour.com": "Under Armour",
+    "tropicalsmoothie.com": "Tropical Smoothie",
+    "littlecaesars.com": "Little Caesars",
+    "longhornsteakhouse.com": "LongHorn Steakhouse",
+    "khanacademy.org": "Khan Academy",
+    "duke-energy.com": "Duke-Energy",
+    "dukeenergy.com": "Duke-Energy",
+    "fuelrewards.com": "FUEL REWARDS",
+    "marketforce.com": "Market Force",
+    "myprepaidcenter.com": "My Prepaid Center",
+    "pandaexpress.com": "Panda Express",
+    "patriotsoftware.com": "Patriot Software",
+    "rubytuesday.com": "Ruby Tuesday",
+    "shoppersconfidential.com": "Shoppers Confidential",
+    "studentbeans.com": "Student Beans",
+    "tcgcollector.com": "TCG Collector",
+    "teamviewer.com": "Team Viewer",
+    "thecapitalgrille.com": "The Capital Grille",
+    "totalwar.com": "Total War",
+    "valottery.com": "VA Lottery",
+    "veteransunited.com": "Veterans United",
+    "dickssportinggoods.com": "DICK'S Sporting Goods",
+    "brainscape.com": "Brainscape",
+    "brain-scape.com": "Brainscape",
+    "harristeeteremail.com": "Harristeeter-Email",
+    "harristeeter-email.com": "Harristeeter-Email",
+    "adamevestores.com": "Adam&Eve",
+    "adamandeve.com": "Adam&Eve",
+    "ipsos-mysteryshopping.com": "Ipsos-Mysteryshopping",
+    "gig-work.com": "Gig-Work",
+    "wendys.com": "Wendy's",
 }
+
+# Canonical spelling of a brand, keyed by the normalized brand name
+# (the same key Gmail compares label names by: casefolded,
+# separators stripped — see gmail_api._normalize_label_name). One
+# entry per duplicate pair found live on 2026-11-13 (33 pairs in the
+# joined label details): both spellings of the pair normalize to
+# this key, so whichever form a sender derives resolves to the
+# survivor, and `labels merge` uses the same table to pick the
+# survivor — one source of truth, so a merge cannot re-form on the
+# next relabel or archive run. The survivor is the as-written form
+# (the cleanup's own canonical label where it had one: the
+# brand-label-review keep list), and for marker pairs the plain form
+# without markers. Three entries can never be reached by derivation
+# (``Billing/AT&T`` and the two ``/``-path pairs — derivation never
+# produces ``/``, ``~`` or ``$``), but they are the merge's survivor
+# record for those pairs, so they stay in the table. The GigWork
+# pair has no live survivor (both labels are empty and the merge
+# deletes both); its entry pins future filings to the domain-derived
+# form so the pair cannot re-form either. Two further entries are
+# derived-brand aliases, not pairs: ``Adamandeve`` and
+# ``Adamevestores`` are the title-cased derivations of the Adam & Eve
+# sender domains, and they normalize differently from the pair key
+# (``adamandeve`` / ``adamevestores`` vs ``adameve``), so without
+# them a sender using either spelling as a display name would file
+# under a third label.
+CANONICAL_BRAND_NAMES: dict[str, str] = {
+    "adameve": "Adam&Eve",
+    "adamandeve": "Adam&Eve",
+    "adamevestores": "Adam&Eve",
+    "billingatt": "Billing/AT&T",
+    "brainscape": "Brainscape",
+    "dickssportinggoods": "DICK'S Sporting Goods",
+    "dukeenergy": "Duke-Energy",
+    "fuelrewards": "FUEL REWARDS",
+    "gigwork": "Gig-Work",
+    "harristeeteremail": "Harristeeter-Email",
+    "homedepot": "Home Depot",
+    "inboxbysendermicrosoftmicrosoftstore": (
+        "INBOX/By Sender/Microsoft/Microsoft Store"
+    ),
+    "ipsosmysteryshopping": "Ipsos-Mysteryshopping",
+    "khanacademy": "Khan Academy",
+    "littlecaesars": "Little Caesars",
+    "longhornsteakhouse": "LongHorn Steakhouse",
+    "marketforce": "Market Force",
+    "myprepaidcenter": "My Prepaid Center",
+    "pandaexpress": "Panda Express",
+    "papajohns": "Papa Johns",
+    "patriotsoftware": "Patriot Software",
+    "pizzahut": "Pizza Hut",
+    "rewardsmilesrewards": "Rewards/Miles Rewards",
+    "rubytuesday": "Ruby Tuesday",
+    "shoppersconfidential": "Shoppers Confidential",
+    "studentbeans": "Student Beans",
+    "tcgcollector": "TCG Collector",
+    "teamviewer": "Team Viewer",
+    "thecapitalgrille": "The Capital Grille",
+    "totalwar": "Total War",
+    "tropicalsmoothie": "Tropical Smoothie",
+    "underarmour": "Under Armour",
+    "valottery": "VA Lottery",
+    "veteransunited": "Veterans United",
+    "wendys": "Wendy's",
+}
+
+
+def canonical_brand_name(brand: str) -> str:
+    """The canonical spelling of *brand*, or *brand* unchanged.
+
+    A brand whose normalized form is a known duplicate pair
+    (CANONICAL_BRAND_NAMES) comes back as the survivor, so the
+    squashed derivation and the as-written name file under one
+    label. Anything else passes through untouched.
+    """
+    return CANONICAL_BRAND_NAMES.get(_normalize_label_name(brand), brand)
+
 
 # Free-mail / ISP / generic providers: a personal correspondent's
 # brand is the person, not their mail provider, so these never
@@ -259,20 +382,27 @@ def resolve_brand_from_map(email_address: str, brands: dict[str, str]) -> str:
     from the sender's display name instead, since the domain is the
     sending service, not the sender. Generic/free-mail domains and
     addresses without a usable domain fall back to ``Individual``.
+
+    The resolved name is then canonicalized
+    (:func:`canonical_brand_name`): a mapping decides *which* brand a
+    sender belongs to, the canonical table decides *how that brand is
+    spelled*, so a brands file that still maps a domain to the
+    squashed form (a file generated by ``brands suggest`` derives
+    ``Homedepot``, not ``Home Depot``) cannot re-split a merged pair.
     """
     domain = extract_domain(email_address)
     if not domain:
         return "Individual"
     if domain in brands:
-        return brands[domain]
+        return canonical_brand_name(brands[domain])
     for key, value in brands.items():
         if domain.endswith(f".{key}"):
-            return value
+            return canonical_brand_name(value)
     if is_infrastructure_domain(domain):
         name_brand = derive_brand_from_sender_name(email_address)
         if name_brand:
-            return name_brand
-    return derive_brand_from_domain(domain) or "Individual"
+            return canonical_brand_name(name_brand)
+    return canonical_brand_name(derive_brand_from_domain(domain) or "Individual")
 
 
 def resolve_brand(

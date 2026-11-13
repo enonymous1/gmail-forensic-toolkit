@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.58.0. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.59.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -204,7 +204,22 @@ count) so the changes can be reviewed before an apply; with
 with HTTP 400 or 404 is skipped with a note and the run continues,
 so one bad label cannot abort the rest. Re-point the filters to
 the brand labels before
-running it, or new mail re-creates the per-sender label. Re-filing
+running it, or new mail re-creates the per-sender label. Duplicate
+labels — the same brand under two spellings, e.g. `Home Depot`
+and `Homedepot` — are merged by `labels merge`: it detects the
+pairs from the live list, moves each loser label's messages to the
+survivor with `batchModify`, then deletes the loser. It defaults
+to the plan (printed, and written to CSV with `--plan-output`);
+only `--apply` executes it. The survivor is the canonical
+spelling, pinned in the derivation so the pair cannot re-form on
+the next relabel or archive run; a loser holding nothing is a
+pure delete, and every other empty user label is deleted in the
+same plan. Empty system labels are excluded and named in the plan
+— system labels are never deleted. Counts come from a joined
+details file (`--details`, defaulting to
+`exports/labels/details/joined_label_details.json` when it
+exists) or a live fetch; each delete re-checks the label is still
+empty before deleting it. Re-filing
 the messages is `messages relabel`: it groups the deleted labels by
 sender address, lists each sender's messages (`from:{address}`) and
 applies the brand label with `batchModify` (1,000 per call), newest

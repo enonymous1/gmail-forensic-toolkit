@@ -32,7 +32,8 @@ What it does, in one line each:
   `archive recent --label` also files each newly archived message
   live under its derived brand label (creating the label when
   missing); `--remove-labels` strips labels in the same call and
-  needs `--label`. A labelling failure never loses the archive.
+  needs `--label`. `--inbox-only` scopes the search to the inbox
+  instead of All Mail. A labelling failure never loses the archive.
 - **Organise** a sender's inbox messages under a hierarchical Gmail label,
   `Archive-Brands/<Brand>/<Sender>`, using `batchModify` — with `--dry-run`
   to see what would move first.

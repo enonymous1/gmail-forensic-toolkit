@@ -570,6 +570,39 @@ def test_archive_recent_help_lists_options():
     assert "--save-eml" in output
     assert "--label" in output
     assert "--remove-labels" in output
+    assert "--inbox-only" in output
+
+
+def test_archive_recent_inbox_only_searches_inbox(monkeypatch, tmp_path):
+    service = _fake_archive_service()
+    monkeypatch.setattr(archive_sender, "get_gmail_service", lambda: service)
+    exports = tmp_path / "exports"
+    result = runner.invoke(
+        app,
+        ["archive", "recent", "--inbox-only", "--exports-dir", str(exports)],
+    )
+    assert result.exit_code == 0, result.output
+    assert service.messages_api.list_calls[0]["q"] == "in:inbox"
+
+
+def test_archive_recent_inbox_only_combines_with_query(monkeypatch, tmp_path):
+    service = _fake_archive_service()
+    monkeypatch.setattr(archive_sender, "get_gmail_service", lambda: service)
+    exports = tmp_path / "exports"
+    result = runner.invoke(
+        app,
+        [
+            "archive",
+            "recent",
+            "--inbox-only",
+            "--query",
+            "from:x@example.com",
+            "--exports-dir",
+            str(exports),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert service.messages_api.list_calls[0]["q"] == "in:inbox from:x@example.com"
 
 
 def test_archive_recent_shows_saved_path(monkeypatch, tmp_path):

@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.53.0 — 2026-11-12
+
+- **`archive recent --inbox-only`.** Without a `--query`,
+  `archive recent` lists the newest messages overall — All
+  Mail, not the inbox. `--inbox-only` scopes the search to the
+  inbox (`in:inbox`); it composes with `--query`, so
+  `--inbox-only --query "from:x@example.com"` searches
+  `in:inbox from:x@example.com`. The combination `--inbox-only
+  --label --remove-labels INBOX` is the inbox-cleaning flow:
+  archive the newest inbox message, file it live under its
+  brand, take it out of the inbox.
+
 ## 2.52.0 — 2026-11-12
 
 - **`archive recent` shows where each file was saved, logs the

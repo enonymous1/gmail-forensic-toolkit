@@ -294,6 +294,11 @@ def recent(
         help="Comma-separated labels to remove when --label is set "
         "(e.g. INBOX). Requires --label.",
     ),
+    inbox_only: bool = typer.Option(
+        False,
+        "--inbox-only",
+        help="Only consider messages in the inbox (adds in:inbox to the search).",
+    ),
 ) -> None:
     """Archive the newest messages (optionally matching a Gmail search)."""
     remove = tuple(
@@ -303,11 +308,16 @@ def recent(
         raise typer.BadParameter("--remove-labels requires --label.")
     _warn_missing_brands(brands_path)
     service = get_gmail_service()
+    effective_query = query
+    if inbox_only:
+        effective_query = f"in:inbox {query}" if query else "in:inbox"
     if query:
-        typer.echo(f"Archiving the newest {limit} message(s) matching: {query}")
+        typer.echo(
+            f"Archiving the newest {limit} message(s) matching: {effective_query}"
+        )
     else:
         typer.echo(f"Archiving the newest {limit} message(s)")
-    message_ids = list_message_ids(service, query=query, max_results=limit)
+    message_ids = list_message_ids(service, query=effective_query, max_results=limit)
     archived, skipped = archive_message_ids(
         service,
         message_ids,

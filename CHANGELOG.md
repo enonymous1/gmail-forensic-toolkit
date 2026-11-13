@@ -1,5 +1,36 @@
 # Changelog
 
+## 2.60.0 — 2026-11-13
+
+- **Deal extractor (`messages extract-deals`).** Slickdeals is the
+  heaviest sender on the account, and its digests are the only
+  reason the mail was kept — so before unsubscribing, the deals
+  come out first. The command scans the archived reports under
+  the exports dir for the sender (both Slickdeals addresses by
+  default: `deals@d.slickdeals.net` and `deals@da.slickdeals.net`,
+  `--sender` for one address), parses each message's saved `.eml`
+  plain-text part for deal blocks (store, title, deal price, list
+  price, score, link), and writes one CSV and one JSON under
+  `exports/deals/` with a timestamped name
+  (`slickdeals-deals-<YYYY-MM-DD-HHMMSS>.csv/.json`). Every row
+  carries the source email's date and message id, and the same
+  deal repeating across digests is one row per occurrence —
+  duplicates are the history, not an error. Verified on the real
+  2026-11-10 digest: 17 of 17 deals extracted, 0 unparsed. The
+  last deal in a digest can carry no link (its "View Deal" is
+  followed straight by the "See All" link) — that deal is kept
+  with an empty link, not dropped — and a "View Deal" no deal
+  match covers is counted as unparsed and logged, so a digest
+  that changed shape shows up instead of silently losing deals.
+  Two honest limits: the links are Slickdeals tracking redirects,
+  kept as-is (resolving them would be one HTTP follow per link),
+  and the prices are point-in-time — a digest from last week is a
+  price-history record, not a live deal. Local only: no Gmail API
+  calls, no quota. The parser is keyed by sender address, so
+  another sender's digest format can be added later; Slickdeals
+  is the only one for now, and `--sender` for an address with no
+  parser fails loudly instead of parsing with the wrong one.
+
 ## 2.59.0 — 2026-11-13
 
 - **Merge duplicate labels (`labels merge`).** The joined label

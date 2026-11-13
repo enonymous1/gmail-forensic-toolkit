@@ -109,7 +109,22 @@ What it does, in one line each:
   recent messages against the local archive and writes the missing
   ones (`--no-archive-check` turns that off), and `--remove-labels`
   strips names from every message labelled (nothing is removed by
-  default).
+  default). Deal digests can be scraped before unsubscribing:
+  `messages extract-deals` scans the archived reports for Slickdeals
+  (both `deals@d.slickdeals.net` and `deals@da.slickdeals.net` by
+  default, `--sender` for one address), parses each message's saved
+  `.eml` plain-text part for deal blocks — store, title, deal price,
+  list price, score, link — and writes one CSV and one JSON under
+  `exports/deals/` with a timestamped name. Every row carries the
+  source email's date and message id, and the same deal repeating
+  across digests is one row per occurrence. Two honest limits: the
+  links are Slickdeals tracking redirects, kept as-is, and the prices
+  are point-in-time — a digest from last week is a price-history
+  record, not a live deal. A message with no saved `.eml`, no
+  plain-text part, or an unreadable `.eml` is counted and skipped,
+  and a "View Deal" no deal match covers is counted as unparsed, so
+  a digest that changed shape shows up instead of silently losing
+  deals. Local only — no Gmail API calls.
 - **Filters** — export the Gmail filter list. `filters list` writes the
   live response to `exports/filters/filters.json`; each entry carries a
   `criteria` object (from, to, subject, query, ...) and an `action`
@@ -396,6 +411,7 @@ override flag differs by command:
 | `scrape discovery` | `exports/Contact_Directory.csv` | `--output` |
 | `archive contact`, `archive recent`, `batch process` | `exports/<Brand>/<Sender>/` | `--exports-dir` |
 | `mbox import` | `exports/<Brand>/<Sender>/` | `--exports-dir` |
+| `messages extract-deals` | `exports/deals/<sender>-deals-<timestamp>.csv` + `.json` | `--exports-dir` |
 | `labels inventory` | `exports/labels/labels.json` | `--output` |
 | `labels details` | `exports/labels/details/` | `--output-dir` |
 | `filters list` | `exports/filters/filters.json` | `--output` |

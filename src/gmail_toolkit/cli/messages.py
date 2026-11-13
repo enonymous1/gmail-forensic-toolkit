@@ -7,12 +7,22 @@ the per-sender labels were deleted, one sender at a time.
 
 from __future__ import annotations
 
+import logging
 from datetime import date
 from pathlib import Path
 
 import typer
 
 from ..auth import get_gmail_service
+from ..deals_extract import (
+    DEFAULT_SENDERS,
+    deals_output_paths,
+    extract_deals_from_exports,
+    extract_summary,
+    parser_for_sender,
+    write_deals_csv,
+    write_deals_json,
+)
 from ..messages_relabel import (
     apply_relabel_plan,
     build_relabel_plan,
@@ -20,6 +30,8 @@ from ..messages_relabel import (
     write_plan_csv,
 )
 from .validators import positive_int_callback
+
+logger = logging.getLogger(__name__)
 
 app = typer.Typer(help="Move messages between labels.")
 
@@ -180,6 +192,58 @@ def relabel(
             typer.echo(f"  {note}")
         if len(result.skipped) > 20:
             typer.echo(f"  ... and {len(result.skipped) - 20} more")
+
+
+@app.command()
+def extract_deals(
+    sender: str | None = typer.Option(
+        None,
+        "--sender",
+        help=(
+            "Only extract from this sender address (default: "
+            "Slickdeals, both deals@d.slickdeals.net and "
+            "deals@da.slickdeals.net)."
+        ),
+    ),
+    exports_dir: Path = typer.Option(
+        Path("exports"), "--exports-dir", help="Root directory for exports."
+    ),
+) -> None:
+    """Extract deal listings from archived Slickdeals digests.
+
+    Scans the archived reports under the exports dir for the
+    sender, parses each message's saved .eml plain-text part for
+    deal blocks (store, title, deal price, list price, score,
+    link), and writes one CSV and one JSON under
+    ``exports/deals/``. Local only — no Gmail API calls. The same
+    deal repeating across digests is one row per occurrence, with
+    the source email's date and message id on each row. Two honest
+    limits: the links are Slickdeals tracking redirects, kept
+    as-is, and the prices are point-in-time — a digest from last
+    week is a price-history record, not a live deal.
+    """
+    senders = [sender] if sender is not None else list(DEFAULT_SENDERS)
+    for address in senders:
+        if parser_for_sender(address) is None:
+            raise typer.BadParameter(
+                f"no deal parser for sender: {address!r} "
+                f"(parsers exist for {', '.join(DEFAULT_SENDERS)})"
+            )
+    typer.echo(f"Extracting deals from {', '.join(senders)}...")
+    deals, stats = extract_deals_from_exports(exports_dir, senders)
+    csv_path, json_path = deals_output_paths(exports_dir, senders)
+    write_deals_csv(deals, csv_path)
+    write_deals_json(deals, json_path)
+    for line in extract_summary(stats):
+        typer.echo(line)
+    typer.echo(f"\n{len(deals):,} deal(s) saved to {csv_path} and {json_path}")
+    logger.info(
+        "Extracted %d deal(s) from %d message(s); CSV %s, JSON %s",
+        len(deals),
+        stats.matched,
+        csv_path,
+        json_path,
+    )
 
 
 if __name__ == "__main__":

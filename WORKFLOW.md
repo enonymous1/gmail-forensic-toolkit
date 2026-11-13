@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.59.0. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.60.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -228,7 +228,23 @@ and quota) without any API call; `--sender <address>` re-files one
 sender for a first run. It also checks recent messages against the
 local archive and writes the missing ones (`--no-archive-check`
 turns that off), and `--remove-labels` strips names from every
-message labelled (nothing is removed by default). A failed repair prints the report path
+message labelled (nothing is removed by default). Deal digests can
+be scraped before unsubscribing: `messages extract-deals` scans
+the archived reports for Slickdeals (both
+`deals@d.slickdeals.net` and `deals@da.slickdeals.net` by default,
+`--sender` for one address), parses each message's saved `.eml`
+plain-text part for deal blocks — store, title, deal price, list
+price, score, link — and writes one CSV and one JSON under
+`exports/deals/` with a timestamped name. Every row carries the
+source email's date and message id, and the same deal repeating
+across digests is one row per occurrence. Two honest limits: the
+links are Slickdeals tracking redirects, kept as-is, and the
+prices are point-in-time — a digest from last week is a
+price-history record, not a live deal. A message with no saved
+`.eml`, no plain-text part, or an unreadable `.eml` is counted
+and skipped, and a "View Deal" no deal match covers is counted
+as unparsed, so a digest that changed shape shows up instead of
+silently losing deals. Local only — no Gmail API calls. A failed repair prints the report path
 and the reason (the original is restored, so the report is left
 mangled, never corrupted). `--workers N` repairs in N worker
 processes (default 1 = sequential; measured ~1.3× at 4 workers on

@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.55.0 — 2026-11-12
+
+- **`archive recent --label` files skipped messages too.** The
+  dedup skip short-circuited the whole loop body, so a message
+  already in the archive kept whatever labels it arrived with —
+  including INBOX — even when the run was asked to file it. That
+  was the documented rule ("already-archived ones are the
+  relabel's job"), but it does not hold for mail arriving after
+  the relabel finished: nothing else files those messages or
+  strips INBOX from them. A skip now only skips the file write;
+  the labelling step (add brand, remove `--remove-labels`) runs
+  for skipped messages the same as for newly archived ones, and
+  the "N labelled." count includes them. The labelling block is
+  now one shared helper instead of inline code in one branch.
+
 ## 2.54.0 — 2026-11-12
 
 - **Archive dedup skip names the existing report, plus `--force`.**

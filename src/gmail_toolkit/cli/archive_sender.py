@@ -51,6 +51,37 @@ def _warn_missing_brands(brands_path: Path | None) -> None:
         )
 
 
+def _label_message(
+    service: GmailService,
+    gmail_id: str | None,
+    brand: str,
+    subject: str,
+    remove_ids: list[str],
+    *,
+    quiet: bool,
+) -> bool:
+    """File one message live under its brand label; True when labelled.
+
+    A labelling failure never loses the archive — the file is already
+    written, or was written by an earlier run — it is warned about
+    and the run continues.
+    """
+    try:
+        if gmail_id is None:
+            raise ValueError("message has no Gmail id to label")
+        brand_id = get_or_create_label(service, brand)
+        modify_messages(service, [gmail_id], [brand_id], remove_ids)
+    except (HttpError, ValueError) as exc:
+        status = getattr(getattr(exc, "resp", None), "status", None)
+        logger.warning("Could not label message %r -> %r: %s", subject, brand, exc)
+        if not quiet:
+            detail = f"HTTP {status}" if status is not None else str(exc)
+            typer.echo(f"  Could not label {subject!r}: {detail}")
+        return False
+    logger.info("Labeled %r -> %r", subject, brand)
+    return True
+
+
 def archive_message_ids(
     service: GmailService,
     message_ids: list[str],
@@ -84,9 +115,12 @@ def archive_message_ids(
     the normalized lookup, so a live "Vendetta Online" matches a
     derived "Vendetta-Online"). ``remove_labels`` names labels to
     strip in the same call; it needs ``label``. A labelling failure
-    never loses the archive — the file is already written — it is
-    warned about and the run continues. Only newly archived messages
-    are labelled; already-archived ones are the relabel's job.
+    never loses the archive — the file is already written, or was written
+    by an earlier run — it is warned about and the run continues.
+    Labelling runs for already-archived messages too: a skip only
+    skips the file write, not the filing, so mail that arrived
+    after the relabel still gets filed and taken out of the inbox
+    instead of being left exactly as it arrived.
 
     With ``force`` set, the dedup check is skipped entirely and the
     message is written even when its id is already in the archive
@@ -160,6 +194,15 @@ def archive_message_ids(
                 "Skipped (already archived): %s%s", email_data["subject"], detail
             )
             skipped += 1
+            if label and _label_message(
+                service,
+                raw_msg.get("id"),
+                brand,
+                email_data["subject"],
+                remove_ids,
+                quiet=quiet,
+            ):
+                labeled += 1
             continue
         base_name = get_base_filename(email_data["date"], email_data["subject"])
 
@@ -190,27 +233,15 @@ def archive_message_ids(
             typer.echo(f"  Archived: {md_path}{suffix}")
         logger.info("Archived %s", md_path)
         archived += 1
-        if label:
-            gmail_id = raw_msg.get("id")
-            try:
-                if gmail_id is None:
-                    raise ValueError("message has no Gmail id to label")
-                brand_id = get_or_create_label(service, brand)
-                modify_messages(service, [gmail_id], [brand_id], remove_ids)
-            except (HttpError, ValueError) as exc:
-                status = getattr(getattr(exc, "resp", None), "status", None)
-                logger.warning(
-                    "Could not label message %r -> %r: %s",
-                    email_data["subject"],
-                    brand,
-                    exc,
-                )
-                if not quiet:
-                    detail = f"HTTP {status}" if status is not None else str(exc)
-                    typer.echo(f"  Could not label {email_data['subject']!r}: {detail}")
-            else:
-                labeled += 1
-                logger.info("Labeled %r -> %r", email_data["subject"], brand)
+        if label and _label_message(
+            service,
+            raw_msg.get("id"),
+            brand,
+            email_data["subject"],
+            remove_ids,
+            quiet=quiet,
+        ):
+            labeled += 1
     if label and not quiet and labeled:
         typer.echo(f"{labeled} labelled.")
     return archived, skipped

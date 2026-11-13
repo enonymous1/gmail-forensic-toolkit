@@ -740,6 +740,43 @@ def test_archive_recent_label_removes_labels(monkeypatch, tmp_path):
     assert [call["body"]["removeLabelIds"] for call in modify] == [["INBOX"]]
 
 
+def test_archive_recent_labels_skipped_message(monkeypatch, tmp_path):
+    """A dedup skip still files the message live (write skipped only)."""
+    service = FakeService(
+        pages={None: {"messages": [{"id": "msg-1"}]}},
+        messages={"msg-1": make_payload()},
+        labels=[
+            {"id": "L-Ex", "name": "Example"},
+            {"id": "INBOX", "name": "INBOX"},
+        ],
+    )
+    monkeypatch.setattr(archive_sender, "get_gmail_service", lambda: service)
+    exports = tmp_path / "exports"
+    first = runner.invoke(app, ["archive", "recent", "--exports-dir", str(exports)])
+    assert first.exit_code == 0, first.output
+    assert "1 archived." in first.output
+    result = runner.invoke(
+        app,
+        [
+            "archive",
+            "recent",
+            "--label",
+            "--remove-labels",
+            "INBOX",
+            "--exports-dir",
+            str(exports),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "0 archived." in result.output
+    assert "1 already archived, skipped." in result.output
+    assert "1 labelled." in result.output
+    assert len(list(exports.rglob("*.md"))) == 1
+    modify = service.messages_api.batch_modify_calls
+    assert [call["body"]["addLabelIds"] for call in modify] == [["L-Ex"]]
+    assert [call["body"]["removeLabelIds"] for call in modify] == [["INBOX"]]
+
+
 def test_archive_recent_remove_labels_requires_label(monkeypatch, tmp_path):
     service = _fake_archive_service()
     monkeypatch.setattr(archive_sender, "get_gmail_service", lambda: service)

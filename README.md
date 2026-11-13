@@ -31,11 +31,13 @@ What it does, in one line each:
   when `--save-eml` is on), and the per-run log records the same.
   A skip names the report it matched, so a wrong skip can be
   checked; `--force` archives anyway, bypassing the dedup check.
-  `archive recent --label` also files each newly archived message
-  live under its derived brand label (creating the label when
-  missing); `--remove-labels` strips labels in the same call and
-  needs `--label`. `--inbox-only` scopes the search to the inbox
-  instead of All Mail. A labelling failure never loses the archive.
+  `archive recent --label` also files each message live under its
+  derived brand label (creating the label when missing), newly
+  archived or already archived — a skip only skips the file
+  write, not the filing; `--remove-labels` strips labels in the
+  same call and needs `--label`. `--inbox-only` scopes the search
+  to the inbox instead of All Mail. A labelling failure never loses
+  the archive.
 - **Organise** a sender's inbox messages under a hierarchical Gmail label,
   `Archive-Brands/<Brand>/<Sender>`, using `batchModify` — with `--dry-run`
   to see what would move first.

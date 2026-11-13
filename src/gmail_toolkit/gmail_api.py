@@ -69,33 +69,40 @@ _QUOTA_COSTS = {
 class QuotaLimiter:
     """Paces Gmail API calls so one process stays under a unit budget.
 
-    Tracks units spent in a rolling 60-second window. :meth:`acquire`
-    waits instead of sending a call that would cross the budget, so
-    the tool cannot trip the per-minute limit on its own. It can only
-    see this process's calls — the account's other clients (phone,
-    web UI) share the same bucket, which is why the budget sits at
-    80% of Google's limit rather than at it. The server refusal plus
-    the retryer stay as the backstop for anything outside this
-    process.
+    A token bucket refilled at ``units_per_minute`` per minute,
+    capped at ``burst`` units (never more than one minute's budget).
+    :meth:`acquire` waits for enough tokens before a call goes out,
+    so the spend is steady at the budget rate instead of the whole
+    budget going out in a burst. The rolling 60-second window this
+    replaces let 2,375 units out in ~7s, and the server refused 634
+    of 1,000 batched fetches even though the rolling total stayed
+    under budget (observed live 2026-11-13) — the burst, not the
+    minute's total, is what trips it. It can only see this process's
+    calls — the account's other clients (phone, web UI) share the
+    same bucket, which is why the budget sits below Google's limit
+    rather than at it. The server refusal plus the retryer stay as
+    the backstop for anything outside this process.
     """
 
     def __init__(
         self,
         units_per_minute: int,
         *,
+        burst: int = 250,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self.units_per_minute = units_per_minute
+        self.burst = min(burst, units_per_minute) if units_per_minute > 0 else burst
         self._clock = clock
         self._sleep = sleep
-        self._spent: list[tuple[float, int]] = []
+        self._tokens = float(self.burst)
+        self._last = clock()
 
     def acquire(self, cost: int) -> None:
-        """Wait until *cost* units fit in the last minute, then book them."""
+        """Wait until *cost* units are available, then book them."""
         if cost <= 0 or self.units_per_minute <= 0:
             return
-        now = self._clock()
         if cost > self.units_per_minute:
             # A single call bigger than the whole budget cannot be
             # paced below it — send it rather than wait forever.
@@ -104,26 +111,28 @@ class QuotaLimiter:
                 cost,
                 self.units_per_minute,
             )
-            self._spent.append((now, cost))
+            self._tokens = 0.0
+            self._last = self._clock()
             return
+        rate = self.units_per_minute / 60.0
         while True:
             now = self._clock()
-            cutoff = now - 60.0
-            self._spent = [(t, u) for t, u in self._spent if t > cutoff]
-            used = sum(u for _, u in self._spent)
-            if used + cost <= self.units_per_minute:
-                self._spent.append((now, cost))
+            self._tokens = min(
+                float(self.burst),
+                self._tokens + (now - self._last) * rate,
+            )
+            self._last = now
+            if self._tokens >= cost:
+                self._tokens -= cost
                 return
-            wait = self._spent[0][0] + 60.0 - now
+            wait = (cost - self._tokens) / rate
             logger.info(
-                "Quota pacing: waiting %.1fs for %d unit(s) "
-                "(%d/%d used in the last minute)",
+                "Quota pacing: waiting %.1fs for %d unit(s) (%d token(s) available)",
                 wait,
                 cost,
-                used,
-                self.units_per_minute,
+                int(self._tokens),
             )
-            self._sleep(max(wait, 0.0))
+            self._sleep(wait)
 
 
 # The limiter for this process, installed once by the CLI. None

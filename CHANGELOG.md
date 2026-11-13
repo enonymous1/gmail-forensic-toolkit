@@ -1,5 +1,32 @@
 # Changelog
 
+## 2.57.0 — 2026-11-13
+
+- **Quota pacing is a token bucket, not a rolling window.** The
+  `--limit 1000` live run (2026-11-13 00:01 EST) crashed in its
+  initial fetch: the pacer only capped the rolling 60-second total,
+  so 19 batch calls went out back-to-back and put 2,375 units out
+  in ~7s — the server refused 634 of 1,000 sub-requests even though
+  the rolling total stayed under budget, and the retries made
+  partial progress (634 → 328 → ~3 left) before the 3-attempt cap
+  killed the run at 99% fetched with zero archived. The burst, not
+  the minute's total, is what trips it. `QuotaLimiter` is now a
+  token bucket refilled at the budget rate (2,400/min) and capped
+  at a 250-unit burst, so the spend is steady at ~40 units/sec and
+  a batch chunk waits ~3s for its tokens instead of the whole
+  budget going out in seconds. The budget stays at 2,400: the
+  completed 46-minute relabel sustained it with trips only on
+  bursts, so the burst was the defect; if a smoothed run still
+  trips, the log will show steady-rate trips and a budget cut is
+  the next step.
+- **Archive runs are sliced (100 messages per slice).** The same
+  crash lost the whole run because `archive_message_ids` fetched
+  everything up front and wrote nothing until the fetch completed.
+  Each slice is now fetched, written, and filed before the next is
+  fetched, so a fatal fetch error in a later slice leaves the
+  earlier slices already archived, and progress shows as slices
+  land instead of the terminal staying silent through a long fetch.
+
 ## 2.56.0 — 2026-11-12
 
 - **Per-run logs nest by command.** The auto log files all landed

@@ -393,16 +393,17 @@ def test_apply_relabel_paces_under_a_small_budget(
         _review_dir(tmp_path), tmp_path, archive_check=False
     )
     clock = _FakeClock()
-    limiter = QuotaLimiter(55, clock=clock.time, sleep=clock.sleep)
+    limiter = QuotaLimiter(60, burst=55, clock=clock.time, sleep=clock.sleep)
     monkeypatch.setattr(gmail_api, "_QUOTA_LIMITER", limiter)
     service = _fake_service()
     result = relabel.apply_relabel_plan(service, plan, exports_dir=tmp_path)
     assert result.labeled == 3
     assert result.created == 1
-    # labels.list (1) + b1 list (5) leaves 49 of the 55 budget, so
-    # b1's modify (50) waits; then b2's modify and c's list wait in
-    # turn as the window slides.
-    assert clock.slept == [60.0, 60.0, 60.0]
+    # labels.list (1) + b1 list (5) leaves 49 of the 55-token burst,
+    # so b1's modify (50) waits 1s for refill; then b2's list (5s),
+    # b2's modify (50s), c's create (5s) and c's list (5s) each wait
+    # for their tokens at 1 unit/sec.
+    assert clock.slept == [1.0, 5.0, 50.0, 5.0, 5.0]
 
 
 def test_apply_relabel_skips_failed_list(tmp_path: Path) -> None:

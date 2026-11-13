@@ -34,10 +34,12 @@ class Settings:
     # per-user limit, but live full runs tripped at ~3,000/min, so
     # the effective limit for this account is lower; 2,400 sits
     # below the observed trip point with margin, leaving headroom
-    # for the account's other clients too. The pacer waits instead
-    # of sending a call that would cross the budget, so the tool
-    # cannot trip the limit on its own. Set
-    # GMAIL_QUOTA_UNITS_PER_MINUTE to override.
+    # for the account's other clients too. The pacer is a token
+    # bucket refilled at this rate and capped at a 250-unit burst,
+    # so the spend is steady instead of the whole budget going out
+    # in seconds (a rolling 60-second cap alone let 2,375 units out
+    # in ~7s and the server refused most of a 1,000-message fetch,
+    # live 2026-11-13). Set GMAIL_QUOTA_UNITS_PER_MINUTE to override.
     quota_units_per_minute: int = 2400
     # Per-request socket timeout for the Google API transport. The
     # googleapiclient default is 60s; the filters list for a large

@@ -11,6 +11,8 @@ from datetime import datetime, timezone
 from email.parser import BytesParser
 from pathlib import Path
 
+import pytest
+from googleapiclient.errors import HttpError
 from typer.testing import CliRunner
 
 from gmail_toolkit import index_db
@@ -570,6 +572,59 @@ def test_archive_recent_limit(monkeypatch, tmp_path):
     assert result.exit_code == 0, result.output
     assert "2 archived." in result.output
     assert len(list(exports.rglob("*.md"))) == 2
+
+
+def test_archive_slices_keep_earlier_progress_when_a_later_slice_fails(tmp_path):
+    """A fatal fetch error in a later slice leaves earlier slices archived.
+
+    Regression: the 2026-11-13 --limit 1000 run died in its initial
+    fetch with zero archived, even though most messages had already
+    been fetched — the whole run was one fetch. Slices are fetched,
+    written, and filed one at a time, so only the failing slice is
+    lost.
+    """
+    from tests.test_gmail_api import _http_error
+
+    messages = {
+        f"msg-{i}": make_payload(
+            message_id=f"msg-{i}",
+            rfc_message_id=f"<m{i}@example.com>",
+            subject=f"Msg {i}",
+        )
+        for i in range(1, 4)
+    }
+    service = FakeService(messages=messages, get_errors={"msg-3": _http_error(400)})
+    exports = tmp_path / "exports"
+    with pytest.raises(HttpError):
+        archive_sender.archive_message_ids(
+            service,
+            ["msg-1", "msg-2", "msg-3"],
+            exports_dir=exports,
+            slice_size=2,
+        )
+    assert len(list(exports.rglob("*.md"))) == 2
+
+
+def test_archive_slices_of_one_archive_every_message(tmp_path):
+    """Slicing never drops a message: 3 messages at slice_size 1."""
+    messages = {
+        f"msg-{i}": make_payload(
+            message_id=f"msg-{i}",
+            rfc_message_id=f"<m{i}@example.com>",
+            subject=f"Msg {i}",
+        )
+        for i in range(1, 4)
+    }
+    service = FakeService(messages=messages)
+    exports = tmp_path / "exports"
+    archived, skipped = archive_sender.archive_message_ids(
+        service,
+        ["msg-1", "msg-2", "msg-3"],
+        exports_dir=exports,
+        slice_size=1,
+    )
+    assert (archived, skipped) == (3, 0)
+    assert len(list(exports.rglob("*.md"))) == 3
 
 
 def test_archive_recent_passes_query_to_api(monkeypatch, tmp_path):

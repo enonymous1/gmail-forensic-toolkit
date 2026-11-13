@@ -48,19 +48,18 @@ def test_quota_limiter_lets_calls_within_budget_through() -> None:
     assert clock.slept == []
 
 
-def test_quota_limiter_waits_for_the_oldest_entry_to_expire() -> None:
+def test_quota_limiter_waits_for_refill() -> None:
     clock = _FakeClock()
-    limiter = _limiter(100, clock)
-    limiter.acquire(60)
-    limiter.acquire(40)
-    limiter.acquire(10)
-    # 60 + 40 + 10 > 100, so the third call waits until the first
-    # entry (booked at t=1000) falls out of the 60s window.
-    assert clock.slept == [60.0]
-    assert clock.now == 1060.0
+    limiter = _limiter(300, clock)
+    limiter.acquire(200)
+    limiter.acquire(100)
+    # The 250-token burst holds 200, leaving 50; the second call
+    # needs 100, so it waits for 50 more tokens at 5/sec.
+    assert clock.slept == [10.0]
+    assert clock.now == 1010.0
 
 
-def test_quota_limiter_forgets_entries_older_than_a_minute() -> None:
+def test_quota_limiter_refills_when_idle() -> None:
     clock = _FakeClock()
     limiter = _limiter(100, clock)
     limiter.acquire(90)
@@ -89,13 +88,14 @@ def test_execute_with_retry_paces_by_operation_cost() -> None:
         execute_with_retry(run, operation="messages.batchModify", limiter=limiter)
         == "ok"
     )
-    # 50 + 50 > 60, so the second modify waits for the first to age out.
+    # The first modify leaves 10 of the 60-token burst, so the
+    # second waits 40s for the refill at 1 unit/sec.
     assert (
         execute_with_retry(run, operation="messages.batchModify", limiter=limiter)
         == "ok"
     )
     assert calls["count"] == 2
-    assert clock.slept == [60.0]
+    assert clock.slept == [40.0]
 
 
 def test_execute_with_retry_does_not_pace_unknown_operations() -> None:
@@ -114,19 +114,20 @@ def test_execute_with_retry_does_not_pace_unknown_operations() -> None:
 
 def test_execute_with_retry_explicit_cost_beats_the_table() -> None:
     clock = _FakeClock()
-    limiter = _limiter(100, clock)
+    limiter = _limiter(60, clock)
     assert (
         execute_with_retry(
-            lambda: "ok", operation="messages.list", quota_cost=96, limiter=limiter
+            lambda: "ok", operation="messages.list", quota_cost=58, limiter=limiter
         )
         == "ok"
     )
-    # 96 + 5 (the table cost for messages.list) > 100.
+    # 58 + 5 (the table cost for messages.list) > 60, so the second
+    # call waits 3s for the refill at 1 unit/sec.
     assert (
         execute_with_retry(lambda: "ok", operation="messages.list", limiter=limiter)
         == "ok"
     )
-    assert clock.slept == [60.0]
+    assert clock.slept == [3.0]
 
 
 def test_batch_get_paces_per_sub_request(
@@ -140,9 +141,10 @@ def test_batch_get_paces_per_sub_request(
     }
     service = FakeService(messages=messages)
     assert len(batch_get_messages(service, list(messages))) == 150
-    # Two chunks: 100 x 5 = 500, then 50 x 5 = 250; 500 + 250 > 600,
-    # so the second chunk waits for the first to age out.
-    assert clock.slept == [60.0]
+    # Six chunks of 25 x 5 = 125 units each, against a 250-token
+    # burst refilled at 10/sec: the first two go at once, then each
+    # further chunk waits 12.5s for its 125 tokens.
+    assert clock.slept == [12.5, 12.5, 12.5, 12.5]
 
 
 def _http_error(status: int) -> HttpError:

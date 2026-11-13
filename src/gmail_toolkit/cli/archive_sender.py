@@ -93,6 +93,7 @@ def archive_message_ids(
     label: bool = False,
     remove_labels: list[str] | None = None,
     force: bool = False,
+    slice_size: int = 100,
 ) -> tuple[int, int]:
     """Archive the given Gmail message ids; return ``(archived, skipped)``.
 
@@ -131,24 +132,17 @@ def archive_message_ids(
     live path has no body comparison to tell a true duplicate from
     a collision. A skip names the existing report, so the match can
     be checked before forcing.
+
+    Messages are processed in slices of ``slice_size`` (100 by
+    default): each slice is fetched, written, and filed before the
+    next is fetched, so a fatal fetch error in a later slice leaves
+    the earlier slices already archived instead of losing the whole
+    run, and progress shows as slices land.
     """
     if not message_ids:
         if not quiet:
             typer.echo("No messages found.")
         return 0, 0
-
-    # One batch call per chunk of messages, not one get per message.
-    full_messages = batch_get_messages(service, message_ids)
-    raw_messages = (
-        batch_get_messages(service, message_ids, message_format="raw")
-        if save_eml
-        else [None] * len(full_messages)
-    )
-    if len(raw_messages) != len(full_messages):
-        raise ValueError(
-            f"Raw fetch returned {len(raw_messages)} messages for "
-            f"{len(full_messages)} archived; refusing to pair them."
-        )
 
     remove_ids: list[str] = []
     if label and remove_labels:
@@ -170,30 +164,89 @@ def archive_message_ids(
     archived = 0
     skipped = 0
     labeled = 0
-    for raw_msg, raw_payload in zip(full_messages, raw_messages, strict=True):
-        email_data = parse_gmail_payload(raw_msg)
-        message_id = email_data["id"] or ""
-        # Bare address for the directory, mirroring the mbox importer
-        # (which uses the parsed sender_address, not the From header).
-        _name, address = parseaddr(email_data["sender"])
-        sender_email = address or email_data["sender"]
-        brand = resolve_brand(email_data["sender"], brands_path)
-        sender_dir = get_sender_directory(exports_dir, brand, sender_email)
-        if not force and tracker.is_duplicate(message_id, sender_dir):
-            existing = tracker.report_path(message_id, sender_dir)
-            detail = (
-                f" (see {existing})"
-                if existing is not None
-                else " (already seen in this run)"
+    for start in range(0, len(message_ids), slice_size):
+        # Fetch, write, and file one slice at a time instead of
+        # fetching the whole run up front: a quota refusal (or any
+        # fatal fetch error) in a later slice leaves the earlier
+        # slices already archived on disk, and the terminal shows
+        # progress as slices land instead of staying silent until
+        # the end of a long fetch.
+        chunk = message_ids[start : start + slice_size]
+        # One batch call per chunk of messages, not one get per message.
+        full_messages = batch_get_messages(service, chunk)
+        raw_messages = (
+            batch_get_messages(service, chunk, message_format="raw")
+            if save_eml
+            else [None] * len(full_messages)
+        )
+        if len(raw_messages) != len(full_messages):
+            raise ValueError(
+                f"Raw fetch returned {len(raw_messages)} messages for "
+                f"{len(full_messages)} archived; refusing to pair them."
             )
-            if not quiet:
-                typer.echo(
-                    f"  Skipped (already archived): {email_data['subject']}{detail}"
+        for raw_msg, raw_payload in zip(full_messages, raw_messages, strict=True):
+            email_data = parse_gmail_payload(raw_msg)
+            message_id = email_data["id"] or ""
+            # Bare address for the directory, mirroring the mbox importer
+            # (which uses the parsed sender_address, not the From header).
+            _name, address = parseaddr(email_data["sender"])
+            sender_email = address or email_data["sender"]
+            brand = resolve_brand(email_data["sender"], brands_path)
+            sender_dir = get_sender_directory(exports_dir, brand, sender_email)
+            if not force and tracker.is_duplicate(message_id, sender_dir):
+                existing = tracker.report_path(message_id, sender_dir)
+                detail = (
+                    f" (see {existing})"
+                    if existing is not None
+                    else " (already seen in this run)"
                 )
-            logger.info(
-                "Skipped (already archived): %s%s", email_data["subject"], detail
+                if not quiet:
+                    typer.echo(
+                        f"  Skipped (already archived): {email_data['subject']}{detail}"
+                    )
+                logger.info(
+                    "Skipped (already archived): %s%s", email_data["subject"], detail
+                )
+                skipped += 1
+                if label and _label_message(
+                    service,
+                    raw_msg.get("id"),
+                    brand,
+                    email_data["subject"],
+                    remove_ids,
+                    quiet=quiet,
+                ):
+                    labeled += 1
+                continue
+            base_name = get_base_filename(email_data["date"], email_data["subject"])
+
+            md_path = next_available_path(sender_dir / f"{base_name}.md")
+            extras: dict[str, object] | None = None
+            if save_eml:
+                if not isinstance(raw_payload, dict) or not raw_payload.get("raw"):
+                    raise ValueError(
+                        f"Raw payload missing for message {raw_msg.get('id')}; "
+                        "refusing to write a report without its .eml."
+                    )
+                raw_bytes = decode_raw_message(str(raw_payload["raw"]))
+                eml_name = f"{md_path.stem}.eml"
+                # Write the evidence before the report that references it.
+                write_bytes_atomic(sender_dir / eml_name, raw_bytes)
+                extras = {
+                    "RawFile": eml_name,
+                    "RawSha256": hashlib.sha256(raw_bytes).hexdigest(),
+                }
+            write_text_atomic(
+                md_path, generate_forensic_markdown(email_data, brand, extras)
             )
-            skipped += 1
+            # Source files share the stem of the Markdown file actually written,
+            # so a collision-suffixed report still pairs with its sources.
+            save_source_files(email_data, sender_dir, md_path.stem)
+            if not quiet:
+                suffix = " (+ .eml)" if save_eml else ""
+                typer.echo(f"  Archived: {md_path}{suffix}")
+            logger.info("Archived %s", md_path)
+            archived += 1
             if label and _label_message(
                 service,
                 raw_msg.get("id"),
@@ -203,45 +256,6 @@ def archive_message_ids(
                 quiet=quiet,
             ):
                 labeled += 1
-            continue
-        base_name = get_base_filename(email_data["date"], email_data["subject"])
-
-        md_path = next_available_path(sender_dir / f"{base_name}.md")
-        extras: dict[str, object] | None = None
-        if save_eml:
-            if not isinstance(raw_payload, dict) or not raw_payload.get("raw"):
-                raise ValueError(
-                    f"Raw payload missing for message {raw_msg.get('id')}; "
-                    "refusing to write a report without its .eml."
-                )
-            raw_bytes = decode_raw_message(str(raw_payload["raw"]))
-            eml_name = f"{md_path.stem}.eml"
-            # Write the evidence before the report that references it.
-            write_bytes_atomic(sender_dir / eml_name, raw_bytes)
-            extras = {
-                "RawFile": eml_name,
-                "RawSha256": hashlib.sha256(raw_bytes).hexdigest(),
-            }
-        write_text_atomic(
-            md_path, generate_forensic_markdown(email_data, brand, extras)
-        )
-        # Source files share the stem of the Markdown file actually written,
-        # so a collision-suffixed report still pairs with its sources.
-        save_source_files(email_data, sender_dir, md_path.stem)
-        if not quiet:
-            suffix = " (+ .eml)" if save_eml else ""
-            typer.echo(f"  Archived: {md_path}{suffix}")
-        logger.info("Archived %s", md_path)
-        archived += 1
-        if label and _label_message(
-            service,
-            raw_msg.get("id"),
-            brand,
-            email_data["subject"],
-            remove_ids,
-            quiet=quiet,
-        ):
-            labeled += 1
     if label and not quiet and labeled:
         typer.echo(f"{labeled} labelled.")
     return archived, skipped

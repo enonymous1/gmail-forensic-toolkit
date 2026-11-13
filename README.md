@@ -917,20 +917,24 @@ and retry budgets live in one `Settings` dataclass
 (`src/gmail_toolkit/settings.py`) that embedding callers can pass to the
 API wrappers; the CLI uses its defaults. Quota is paced the same way:
 every call books its published cost (list/get 5, label writes 5,
-batchModify 50, a batch call 5 per sub-request) against a rolling
-60-second budget of 2,400 units/min and the tool waits instead of
-sending a call that would cross it, so it cannot trip the limit on
-its own. Google documents 6,000 units/min per user, but live full
-runs tripped at ~3,000/min, so the budget sits below the observed
-trip point rather than at the documented limit. The pacer only
-sees this process's calls; your phone and the web UI share the same
-bucket, which is why the budget sits below the limit. Set
+batchModify 50, a batch call 5 per sub-request) against a token
+bucket refilled at 2,400 units/min and capped at a 250-unit burst,
+so the spend is steady at ~40 units/sec instead of the whole budget
+going out in a burst — a rolling 60-second cap alone let 2,375 units
+out in ~7s and the server refused most of a 1,000-message fetch
+(live, 2026-11-13). Google documents 6,000 units/min per user, but
+live full runs tripped at ~3,000/min, so the budget sits below the
+observed trip point rather than at the documented limit. The pacer
+only sees this process's calls; your phone and the web UI share the
+same bucket, which is why the budget sits below the limit. Set
 `GMAIL_QUOTA_UNITS_PER_MINUTE` to change the budget. A quota
 refusal is retried after a full 60 seconds, not the usual
 doubling backoff — the minute's allowance is spent, and a retry
 a second later lands in the same spent minute — and batch
 fetches run 25 messages at a time, so no single batch call is a
-500-unit burst.
+500-unit burst. Archive runs are sliced 100 messages at a time,
+so a fatal fetch error in a later slice leaves the earlier slices
+already archived.
 
 Project layout:
 

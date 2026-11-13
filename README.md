@@ -50,6 +50,10 @@ What it does, in one line each:
 - **Labels** — export the whole label inventory. `labels inventory` writes
   the list response to `exports/labels/labels.json`; `labels details`
   writes one JSON file per label plus a joined file, with per-label counts.
+  Each run also leaves a timestamped snapshot under
+  `exports/labels/snapshots/<timestamp>/` (the file at the fixed path stays
+  the latest, which is what the viewer and the filters commands read), so a
+  label change can be diffed against the previous run.
   Read-only. `labels from-takeout` builds the same inventory offline from
   the imported Takeout — no API call, no OAuth — counting the Labels each
   report carries (fast from the search index, otherwise by walking the

@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.58.0 — 2026-11-13
+
+- **Timestamped label snapshots.** `labels inventory`, `labels
+  details`, and `labels from-takeout` all overwrote the same files
+  every run, so there was no history to diff a label change against
+  — and labels do change (831 renamed in one cleanup). Each run now
+  also leaves a timestamped snapshot under
+  `exports/labels/snapshots/<YYYY-MM-DD-HHMMSS>/` (the inventory
+  file, or the whole details directory with its per-label files and
+  joined file). The file at the fixed path (`exports/labels/labels.json`,
+  `exports/labels/details/`) stays the latest, which is what the viewer
+  and the filters commands read, so nothing that reads the inventory
+  had to change. An explicit `--output` / `--output-dir` snapshots
+  beside the file it wrote, the same way.
+- **Label exports log their saved path.** The per-run log already
+  covered these commands, but the saved path was only printed to
+  the terminal, never written into the log file. The inventory,
+  details, and from-takeout commands now log the output path and
+  the snapshot path, so the log records where the files landed.
+
 ## 2.57.0 — 2026-11-13
 
 - **Quota pacing is a token bucket, not a rolling window.** The

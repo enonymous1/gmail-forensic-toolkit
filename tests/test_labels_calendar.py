@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import re
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -119,6 +120,80 @@ def test_labels_details_writes_per_label_and_joined(monkeypatch, tmp_path):
         (details_dir / "joined_label_details.json").read_text(encoding="utf-8")
     )
     assert joined == [_DETAILS["INBOX"]]
+
+
+def test_labels_inventory_writes_snapshot(monkeypatch, tmp_path):
+    monkeypatch.setattr(labels_module, "get_gmail_service", lambda: _label_service())
+    with monkeypatch.context() as patch:
+        patch.chdir(tmp_path)
+        result = runner.invoke(app, ["labels", "inventory"])
+    assert result.exit_code == 0, result.output
+    labels_dir = tmp_path / "exports" / "labels"
+    saved = json.loads((labels_dir / "labels.json").read_text(encoding="utf-8"))
+    assert saved == _LABELS
+    snapshots = list((labels_dir / "snapshots").iterdir())
+    assert len(snapshots) == 1
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}-\d{6}", snapshots[0].name)
+    snap = json.loads((snapshots[0] / "labels.json").read_text(encoding="utf-8"))
+    assert snap == _LABELS
+    assert "Snapshot:" in result.output
+
+
+def test_labels_details_writes_snapshot(monkeypatch, tmp_path):
+    service = FakeService(
+        labels=_LABELS,
+        label_details={"INBOX": _DETAILS["INBOX"], "Label_1": _http_error(404)},
+    )
+    monkeypatch.setattr(labels_module, "get_gmail_service", lambda: service)
+    with monkeypatch.context() as patch:
+        patch.chdir(tmp_path)
+        result = runner.invoke(app, ["labels", "details"])
+    assert result.exit_code == 0, result.output
+    details_dir = tmp_path / "exports" / "labels" / "details"
+    assert (details_dir / "INBOX.json").is_file()
+    snapshots = list((tmp_path / "exports" / "labels" / "snapshots").iterdir())
+    assert len(snapshots) == 1
+    snap_details = snapshots[0] / "details"
+    assert (
+        json.loads((snap_details / "INBOX.json").read_text(encoding="utf-8"))
+        == _DETAILS["INBOX"]
+    )
+    assert not (snap_details / "Label_1.json").exists()
+    assert json.loads(
+        (snap_details / "joined_label_details.json").read_text(encoding="utf-8")
+    ) == [_DETAILS["INBOX"]]
+    assert "Snapshot:" in result.output
+
+
+def test_labels_inventory_logs_saved_path(monkeypatch, tmp_path):
+    monkeypatch.setenv("GMAIL_AUTO_LOG", "1")
+    monkeypatch.setattr(labels_module, "get_gmail_service", lambda: _label_service())
+    monkeypatch.setattr(sys, "argv", ["gmail-toolkit", "labels", "inventory"])
+    with monkeypatch.context() as patch:
+        patch.chdir(tmp_path)
+        result = runner.invoke(app, ["labels", "inventory"])
+    assert result.exit_code == 0, result.output
+    logs_dir = tmp_path / "logs" / "labels" / "inventory"
+    files = list(logs_dir.iterdir())
+    assert len(files) == 1
+    content = files[0].read_text(encoding="utf-8")
+    assert "Label inventory saved to" in content
+    assert "labels.json" in content
+    assert "Logging to logs/labels/inventory/" in result.output
+
+
+def test_labels_from_takeout_writes_snapshot(tmp_path: Path) -> None:
+    root = tmp_path / "exports"
+    root.mkdir()
+    result = runner.invoke(app, ["labels", "from-takeout", "--exports-dir", str(root)])
+    assert result.exit_code == 0, result.output
+    assert (
+        json.loads((root / "labels" / "labels.json").read_text(encoding="utf-8")) == []
+    )
+    snapshots = list((root / "labels" / "snapshots").iterdir())
+    assert len(snapshots) == 1
+    assert json.loads((snapshots[0] / "labels.json").read_text(encoding="utf-8")) == []
+    assert "Snapshot:" in result.output
 
 
 def test_list_calendars(fake_calendar_service):

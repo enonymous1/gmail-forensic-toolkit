@@ -10,7 +10,10 @@ no sender, message, or calendar data is involved: this is read-only.
 from __future__ import annotations
 
 import json
+import logging
+import shutil
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +28,8 @@ from ..index_db import (
 )
 from ..paths import ensure_directory, sanitize_filename, write_text_atomic
 from ..services import GmailService
+
+logger = logging.getLogger(__name__)
 
 app = typer.Typer(help="Export the Gmail label inventory as JSON.")
 
@@ -63,13 +68,43 @@ def _print_table(labels: list[dict], details: dict[str, dict] | None = None) -> 
         )
 
 
+def _snapshot_path(path: Path) -> Path:
+    """Timestamped copy location for *path*: ``<parent>/snapshots/<stamp>/<name>``.
+
+    The latest file stays at the path the viewer and the filters
+    commands read; the snapshot is the history, one directory per
+    run, so a label change can be diffed against the previous run.
+    """
+    stamp = datetime.now().strftime("%Y-%m-%d-%H%M%S")
+    return path.parent / "snapshots" / stamp / path.name
+
+
+def _write_snapshot(path: Path) -> Path:
+    """Copy a just-written file or directory to its snapshot; return the copy."""
+    snapshot = _snapshot_path(path)
+    ensure_directory(snapshot.parent)
+    if path.is_dir():
+        shutil.copytree(path, snapshot, dirs_exist_ok=True)
+    else:
+        shutil.copy2(path, snapshot)
+    return snapshot
+
+
 def export_inventory(service: GmailService, output: Path) -> int:
-    """List every label, write the list response to *output*, return the count."""
+    """List every label, write the list response to *output*, return the count.
+
+    Also leaves a timestamped snapshot beside it (see
+    :func:`_snapshot_path`); the file at *output* stays the latest,
+    which is what the viewer and the filters commands read.
+    """
     labels = list_labels(service)
     _print_table(labels)
     ensure_directory(output.parent)
     write_text_atomic(output, json.dumps(labels, indent=2))
+    snapshot = _write_snapshot(output)
     typer.echo(f"\n{len(labels)} label(s) saved to {output}")
+    typer.echo(f"Snapshot: {snapshot}")
+    logger.info("Label inventory saved to %s (snapshot %s)", output, snapshot)
     return len(labels)
 
 
@@ -94,11 +129,14 @@ def export_details(service: GmailService, output_dir: Path) -> tuple[int, int]:
 
     _print_table(labels, by_id)
     skipped = len(labels) - len(fetched)
+    snapshot = _write_snapshot(output_dir)
     typer.echo(
         f"\n{len(fetched)} label detail(s) saved to {output_dir}"
         + (f" ({skipped} skipped)" if skipped else "")
         + f"; joined file: {joined_path}"
     )
+    typer.echo(f"Snapshot: {snapshot}")
+    logger.info("Label details saved to %s (snapshot %s)", output_dir, snapshot)
     return len(fetched), skipped
 
 
@@ -107,7 +145,9 @@ def inventory(
     output: Path = typer.Option(
         Path("exports") / "labels" / "labels.json",
         "--output",
-        help="Where to write the label list JSON.",
+        help="Where to write the label list JSON. A timestamped "
+        "snapshot is also left under <parent>/snapshots/<timestamp>/; "
+        "the file here stays the latest.",
     ),
 ) -> None:
     """List every label and write the list response to JSON."""
@@ -119,7 +159,9 @@ def details(
     output_dir: Path = typer.Option(
         Path("exports") / "labels" / "details",
         "--output-dir",
-        help="Directory for one JSON file per label plus the joined file.",
+        help="Directory for one JSON file per label plus the joined file. "
+        "A timestamped snapshot is also left under "
+        "<parent>/snapshots/<timestamp>/; the directory here stays the latest.",
     ),
 ) -> None:
     """Fetch every label's detail and write one JSON file per label.
@@ -201,7 +243,10 @@ def from_takeout(
     _print_table(labels)
     ensure_directory(target.parent)
     write_text_atomic(target, json.dumps(labels, indent=2))
+    snapshot = _write_snapshot(target)
     typer.echo(f"\n{len(labels)} label(s) saved to {target} (from {source})")
+    typer.echo(f"Snapshot: {snapshot}")
+    logger.info("Takeout label inventory saved to %s (snapshot %s)", target, snapshot)
     if skipped:
         typer.echo(f"{skipped} report(s) could not be read and were skipped.")
     typer.echo("Note: unread counts are not recorded by an import, so they are blank.")

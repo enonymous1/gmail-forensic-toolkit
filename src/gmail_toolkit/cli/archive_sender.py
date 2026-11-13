@@ -3,14 +3,24 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 from email.utils import parseaddr
 from pathlib import Path
 
 import typer
+from googleapiclient.errors import HttpError
 
 from ..auth import get_gmail_service
 from ..branding import resolve_brand
-from ..gmail_api import batch_get_messages, decode_raw_message, list_message_ids
+from ..gmail_api import (
+    _normalize_label_name,
+    batch_get_messages,
+    decode_raw_message,
+    get_or_create_label,
+    list_labels,
+    list_message_ids,
+    modify_messages,
+)
 from ..paths import (
     get_base_filename,
     get_sender_directory,
@@ -28,6 +38,8 @@ from .mbox import _DedupeTracker
 from .validators import positive_int_callback
 
 app = typer.Typer(help="Archive emails from Gmail.")
+
+logger = logging.getLogger(__name__)
 
 
 def _warn_missing_brands(brands_path: Path | None) -> None:
@@ -47,6 +59,8 @@ def archive_message_ids(
     exports_dir: Path = Path("exports"),
     save_eml: bool = False,
     quiet: bool = False,
+    label: bool = False,
+    remove_labels: list[str] | None = None,
 ) -> tuple[int, int]:
     """Archive the given Gmail message ids; return ``(archived, skipped)``.
 
@@ -63,6 +77,15 @@ def archive_message_ids(
     and its bytes saved beside its report as ``<stem>.eml``, with the
     filename and SHA-256 recorded in frontmatter. Off by default:
     the raw fetch doubles the messages.get calls for the run.
+
+    With ``label`` set, each newly archived message is also filed
+    live under its derived brand label (created when missing, via
+    the normalized lookup, so a live "Vendetta Online" matches a
+    derived "Vendetta-Online"). ``remove_labels`` names labels to
+    strip in the same call; it needs ``label``. A labelling failure
+    never loses the archive — the file is already written — it is
+    warned about and the run continues. Only newly archived messages
+    are labelled; already-archived ones are the relabel's job.
     """
     if not message_ids:
         if not quiet:
@@ -82,9 +105,26 @@ def archive_message_ids(
             f"{len(full_messages)} archived; refusing to pair them."
         )
 
+    remove_ids: list[str] = []
+    if label and remove_labels:
+        live = {
+            _normalize_label_name(str(item.get("name", ""))): str(item.get("id", ""))
+            for item in list_labels(service)
+            if item.get("id")
+        }
+        for name in remove_labels:
+            label_id = live.get(_normalize_label_name(name))
+            if label_id is None:
+                logger.warning("Skipped remove label: label not found: %r", name)
+                if not quiet:
+                    typer.echo(f"  Skipped remove label: label not found: {name}")
+                continue
+            remove_ids.append(label_id)
+
     tracker = _DedupeTracker(exports_dir)
     archived = 0
     skipped = 0
+    labeled = 0
     for raw_msg, raw_payload in zip(full_messages, raw_messages, strict=True):
         email_data = parse_gmail_payload(raw_msg)
         message_id = email_data["id"] or ""
@@ -97,6 +137,7 @@ def archive_message_ids(
         if tracker.is_duplicate(message_id, sender_dir):
             if not quiet:
                 typer.echo(f"  Skipped (already archived): {email_data['subject']}")
+            logger.info("Skipped (already archived): %s", email_data["subject"])
             skipped += 1
             continue
         base_name = get_base_filename(email_data["date"], email_data["subject"])
@@ -124,8 +165,33 @@ def archive_message_ids(
         # so a collision-suffixed report still pairs with its sources.
         save_source_files(email_data, sender_dir, md_path.stem)
         if not quiet:
-            typer.echo(f"  Archived: {md_path.name}")
+            suffix = " (+ .eml)" if save_eml else ""
+            typer.echo(f"  Archived: {md_path}{suffix}")
+        logger.info("Archived %s", md_path)
         archived += 1
+        if label:
+            gmail_id = raw_msg.get("id")
+            try:
+                if gmail_id is None:
+                    raise ValueError("message has no Gmail id to label")
+                brand_id = get_or_create_label(service, brand)
+                modify_messages(service, [gmail_id], [brand_id], remove_ids)
+            except (HttpError, ValueError) as exc:
+                status = getattr(getattr(exc, "resp", None), "status", None)
+                logger.warning(
+                    "Could not label message %r -> %r: %s",
+                    email_data["subject"],
+                    brand,
+                    exc,
+                )
+                if not quiet:
+                    detail = f"HTTP {status}" if status is not None else str(exc)
+                    typer.echo(f"  Could not label {email_data['subject']!r}: {detail}")
+            else:
+                labeled += 1
+                logger.info("Labeled %r -> %r", email_data["subject"], brand)
+    if label and not quiet and labeled:
+        typer.echo(f"{labeled} labelled.")
     return archived, skipped
 
 
@@ -216,8 +282,25 @@ def recent(
         "--save-eml",
         help="Fetch each message raw too; save <stem>.eml beside its report.",
     ),
+    label: bool = typer.Option(
+        False,
+        "--label",
+        help="Also apply the derived brand label to each archived message "
+        "(creating the label if it is missing).",
+    ),
+    remove_labels: str | None = typer.Option(
+        None,
+        "--remove-labels",
+        help="Comma-separated labels to remove when --label is set "
+        "(e.g. INBOX). Requires --label.",
+    ),
 ) -> None:
     """Archive the newest messages (optionally matching a Gmail search)."""
+    remove = tuple(
+        name.strip() for name in (remove_labels or "").split(",") if name.strip()
+    )
+    if remove and not label:
+        raise typer.BadParameter("--remove-labels requires --label.")
     _warn_missing_brands(brands_path)
     service = get_gmail_service()
     if query:
@@ -231,6 +314,8 @@ def recent(
         brands_path=brands_path,
         exports_dir=exports_dir,
         save_eml=save_eml,
+        label=label,
+        remove_labels=list(remove),
     )
     if skipped:
         typer.echo(f"{skipped} already archived, skipped.")

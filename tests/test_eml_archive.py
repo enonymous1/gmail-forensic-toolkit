@@ -568,3 +568,152 @@ def test_archive_recent_help_lists_options():
     assert "--limit" in output
     assert "--query" in output
     assert "--save-eml" in output
+    assert "--label" in output
+    assert "--remove-labels" in output
+
+
+def test_archive_recent_shows_saved_path(monkeypatch, tmp_path):
+    service = _fake_archive_service()
+    monkeypatch.setattr(archive_sender, "get_gmail_service", lambda: service)
+    exports = tmp_path / "exports"
+    result = runner.invoke(app, ["archive", "recent", "--exports-dir", str(exports)])
+    assert result.exit_code == 0, result.output
+    # The full path, not just the filename: the report's directory is
+    # the brand + sender, so the path is the location.
+    report = next(exports.rglob("*.md"))
+    assert f"Archived: {report}" in result.output
+
+
+def test_archive_recent_logs_saved_path(monkeypatch, tmp_path):
+    service = _fake_archive_service()
+    monkeypatch.setattr(archive_sender, "get_gmail_service", lambda: service)
+    exports = tmp_path / "exports"
+    log_path = tmp_path / "recent.log"
+    with monkeypatch.context() as patch:
+        patch.chdir(tmp_path)
+        result = runner.invoke(
+            app,
+            [
+                "--log-file",
+                str(log_path),
+                "archive",
+                "recent",
+                "--exports-dir",
+                str(exports),
+            ],
+        )
+    assert result.exit_code == 0, result.output
+    report = next(exports.rglob("*.md"))
+    assert f"Archived {report}" in log_path.read_text(encoding="utf-8")
+
+
+def test_archive_recent_label_creates_brand_label(monkeypatch, tmp_path):
+    # sender@example.com derives brand "Example"; no live label exists.
+    service = _fake_archive_service()
+    monkeypatch.setattr(archive_sender, "get_gmail_service", lambda: service)
+    exports = tmp_path / "exports"
+    result = runner.invoke(
+        app,
+        ["archive", "recent", "--label", "--exports-dir", str(exports)],
+    )
+    assert result.exit_code == 0, result.output
+    assert "1 archived." in result.output
+    assert "1 labelled." in result.output
+    assert service.labels_api.created == [
+        {
+            "name": "Example",
+            "labelListVisibility": "labelShow",
+            "messageListVisibility": "show",
+        }
+    ]
+    modify = service.messages_api.batch_modify_calls
+    assert [call["body"]["addLabelIds"] for call in modify] == [["label-new"]]
+
+
+def test_archive_recent_label_reuses_existing_brand_label(monkeypatch, tmp_path):
+    service = FakeService(
+        pages={None: {"messages": [{"id": "msg-1"}]}},
+        messages={"msg-1": make_payload()},
+        labels=[{"id": "L-Ex", "name": "Example"}],
+    )
+    monkeypatch.setattr(archive_sender, "get_gmail_service", lambda: service)
+    exports = tmp_path / "exports"
+    result = runner.invoke(
+        app,
+        ["archive", "recent", "--label", "--exports-dir", str(exports)],
+    )
+    assert result.exit_code == 0, result.output
+    assert "1 labelled." in result.output
+    assert service.labels_api.created == []
+    modify = service.messages_api.batch_modify_calls
+    assert [call["body"]["addLabelIds"] for call in modify] == [["L-Ex"]]
+
+
+def test_archive_recent_label_removes_labels(monkeypatch, tmp_path):
+    service = FakeService(
+        pages={None: {"messages": [{"id": "msg-1"}]}},
+        messages={"msg-1": make_payload()},
+        labels=[
+            {"id": "L-Ex", "name": "Example"},
+            {"id": "INBOX", "name": "INBOX"},
+        ],
+    )
+    monkeypatch.setattr(archive_sender, "get_gmail_service", lambda: service)
+    exports = tmp_path / "exports"
+    result = runner.invoke(
+        app,
+        [
+            "archive",
+            "recent",
+            "--label",
+            "--remove-labels",
+            "INBOX",
+            "--exports-dir",
+            str(exports),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "1 labelled." in result.output
+    modify = service.messages_api.batch_modify_calls
+    assert [call["body"]["removeLabelIds"] for call in modify] == [["INBOX"]]
+
+
+def test_archive_recent_remove_labels_requires_label(monkeypatch, tmp_path):
+    service = _fake_archive_service()
+    monkeypatch.setattr(archive_sender, "get_gmail_service", lambda: service)
+    exports = tmp_path / "exports"
+    result = runner.invoke(
+        app,
+        [
+            "archive",
+            "recent",
+            "--remove-labels",
+            "INBOX",
+            "--exports-dir",
+            str(exports),
+        ],
+    )
+    assert result.exit_code != 0
+    assert "--remove-labels requires --label." in _strip_ansi(result.output)
+
+
+def test_archive_recent_label_failure_keeps_archive(monkeypatch, tmp_path):
+    from tests.test_gmail_api import _http_error
+
+    service = FakeService(
+        pages={None: {"messages": [{"id": "msg-1"}]}},
+        messages={"msg-1": make_payload()},
+        labels=[{"id": "L-Ex", "name": "Example"}],
+        batch_modify_errors={"msg-1": _http_error(400)},
+    )
+    monkeypatch.setattr(archive_sender, "get_gmail_service", lambda: service)
+    exports = tmp_path / "exports"
+    result = runner.invoke(
+        app,
+        ["archive", "recent", "--label", "--exports-dir", str(exports)],
+    )
+    assert result.exit_code == 0, result.output
+    assert "1 archived." in result.output
+    assert "labelled." not in result.output
+    assert "Could not label" in result.output
+    assert len(list(exports.rglob("*.md"))) == 1

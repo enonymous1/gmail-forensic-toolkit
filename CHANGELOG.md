@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.52.0 — 2026-11-12
+
+- **`archive recent` shows where each file was saved, logs the
+  outcome, and can file the message live.** The per-message line
+  now prints the full saved path (`exports/<Brand>/<Sender>/
+  <file>.md`, with `(+ .eml)` when `--save-eml` is on) instead
+  of the bare filename, and the per-run log records the same —
+  before this, the log held the API calls but not what any run
+  actually wrote. New `--label` flag: each newly archived
+  message is also filed live under its derived brand label
+  (created when missing, via the normalized lookup, so a live
+  "Vendetta Online" matches a derived "Vendetta-Online");
+  `--remove-labels` strips labels in the same call and requires
+  `--label`. Archiving stays a pure local write by default, and
+  a labelling failure never loses the archive — the file is
+  already written, so it warns and continues. Only newly
+  archived messages are labelled; already-archived ones are
+  the relabel's job.
+
 ## 2.51.3 — 2026-11-12
 
 - **Label lookup normalizes separators, not just case.** The

@@ -26,6 +26,13 @@ What it does, in one line each:
   already archived — from a Takeout import or an earlier live run — is
   skipped, not written twice; the dedup key is the RFC `Message-ID`
   header, so live and Takeout archives dedupe against each other.
+  Each archived message prints the path it was saved to
+  (`exports/<Brand>/<Sender>/<file>.md`, with the `.eml` beside it
+  when `--save-eml` is on), and the per-run log records the same.
+  `archive recent --label` also files each newly archived message
+  live under its derived brand label (creating the label when
+  missing); `--remove-labels` strips labels in the same call and
+  needs `--label`. A labelling failure never loses the archive.
 - **Organise** a sender's inbox messages under a hierarchical Gmail label,
   `Archive-Brands/<Brand>/<Sender>`, using `batchModify` — with `--dry-run`
   to see what would move first.

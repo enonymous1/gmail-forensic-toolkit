@@ -61,6 +61,7 @@ def archive_message_ids(
     quiet: bool = False,
     label: bool = False,
     remove_labels: list[str] | None = None,
+    force: bool = False,
 ) -> tuple[int, int]:
     """Archive the given Gmail message ids; return ``(archived, skipped)``.
 
@@ -86,6 +87,16 @@ def archive_message_ids(
     never loses the archive — the file is already written — it is
     warned about and the run continues. Only newly archived messages
     are labelled; already-archived ones are the relabel's job.
+
+    With ``force`` set, the dedup check is skipped entirely and the
+    message is written even when its id is already in the archive
+    (the filename is suffixed on collision, so nothing is
+    overwritten). That is the escape hatch for a wrong skip: the
+    dedup is a pure id match — the sender may reuse a Message-ID,
+    or two header-less messages may share a fallback id — and the
+    live path has no body comparison to tell a true duplicate from
+    a collision. A skip names the existing report, so the match can
+    be checked before forcing.
     """
     if not message_ids:
         if not quiet:
@@ -134,10 +145,20 @@ def archive_message_ids(
         sender_email = address or email_data["sender"]
         brand = resolve_brand(email_data["sender"], brands_path)
         sender_dir = get_sender_directory(exports_dir, brand, sender_email)
-        if tracker.is_duplicate(message_id, sender_dir):
+        if not force and tracker.is_duplicate(message_id, sender_dir):
+            existing = tracker.report_path(message_id, sender_dir)
+            detail = (
+                f" (see {existing})"
+                if existing is not None
+                else " (already seen in this run)"
+            )
             if not quiet:
-                typer.echo(f"  Skipped (already archived): {email_data['subject']}")
-            logger.info("Skipped (already archived): %s", email_data["subject"])
+                typer.echo(
+                    f"  Skipped (already archived): {email_data['subject']}{detail}"
+                )
+            logger.info(
+                "Skipped (already archived): %s%s", email_data["subject"], detail
+            )
             skipped += 1
             continue
         base_name = get_base_filename(email_data["date"], email_data["subject"])
@@ -299,6 +320,12 @@ def recent(
         "--inbox-only",
         help="Only consider messages in the inbox (adds in:inbox to the search).",
     ),
+    force: bool = typer.Option(
+        False,
+        "--force",
+        help="Archive even when the message id is already in the local archive "
+        "(bypasses the dedup check).",
+    ),
 ) -> None:
     """Archive the newest messages (optionally matching a Gmail search)."""
     remove = tuple(
@@ -326,6 +353,7 @@ def recent(
         save_eml=save_eml,
         label=label,
         remove_labels=list(remove),
+        force=force,
     )
     if skipped:
         typer.echo(f"{skipped} already archived, skipped.")

@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.54.0 — 2026-11-12
+
+- **Archive dedup skip names the existing report, plus `--force`.**
+  The live dedup is a pure Message-ID match against the sender
+  directory, and the mbox importer already knows ids collide (it
+  logs them with a body-hash comparison; the live path has none).
+  A skip used to print only the subject, so a wrong skip was a
+  mystery. It now prints the existing report — `Skipped (already
+  archived): <subject> (see <path>)` — in the terminal and the
+  per-run log, so the match can be checked before acting. And
+  `archive recent --force` bypasses the dedup check entirely and
+  writes the message anyway (the filename is suffixed on
+  collision, so nothing is overwritten): the escape hatch for a
+  sender reusing a Message-ID or two header-less messages sharing
+  a fallback id.
+
 ## 2.53.0 — 2026-11-12
 
 - **`archive recent --inbox-only`.** Without a `--query`,

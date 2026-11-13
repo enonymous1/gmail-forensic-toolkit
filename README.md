@@ -29,6 +29,8 @@ What it does, in one line each:
   Each archived message prints the path it was saved to
   (`exports/<Brand>/<Sender>/<file>.md`, with the `.eml` beside it
   when `--save-eml` is on), and the per-run log records the same.
+  A skip names the report it matched, so a wrong skip can be
+  checked; `--force` archives anyway, bypassing the dedup check.
   `archive recent --label` also files each newly archived message
   live under its derived brand label (creating the label when
   missing); `--remove-labels` strips labels in the same call and

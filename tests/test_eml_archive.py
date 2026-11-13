@@ -531,6 +531,34 @@ def test_archive_recent_archives_newest_and_skips_rerun(monkeypatch, tmp_path, c
     assert len(list(exports.rglob("*.md"))) == 1
 
 
+def test_archive_recent_skip_names_existing_report(monkeypatch, tmp_path):
+    service = _two_message_service()
+    monkeypatch.setattr(archive_sender, "get_gmail_service", lambda: service)
+    exports = tmp_path / "exports"
+    result = runner.invoke(app, ["archive", "recent", "--exports-dir", str(exports)])
+    assert result.exit_code == 0, result.output
+    report = next(exports.rglob("*.md"))
+    result = runner.invoke(app, ["archive", "recent", "--exports-dir", str(exports)])
+    assert result.exit_code == 0, result.output
+    assert "0 archived." in result.output
+    assert f"(see {report})" in result.output
+
+
+def test_archive_recent_force_archives_duplicate(monkeypatch, tmp_path):
+    service = _two_message_service()
+    monkeypatch.setattr(archive_sender, "get_gmail_service", lambda: service)
+    exports = tmp_path / "exports"
+    result = runner.invoke(app, ["archive", "recent", "--exports-dir", str(exports)])
+    assert result.exit_code == 0, result.output
+    assert "1 archived." in result.output
+    result = runner.invoke(
+        app, ["archive", "recent", "--force", "--exports-dir", str(exports)]
+    )
+    assert result.exit_code == 0, result.output
+    assert "1 archived." in result.output
+    assert len(list(exports.rglob("*.md"))) == 2
+
+
 def test_archive_recent_limit(monkeypatch, tmp_path):
     service = _two_message_service()
     monkeypatch.setattr(archive_sender, "get_gmail_service", lambda: service)
@@ -571,6 +599,7 @@ def test_archive_recent_help_lists_options():
     assert "--label" in output
     assert "--remove-labels" in output
     assert "--inbox-only" in output
+    assert "--force" in output
 
 
 def test_archive_recent_inbox_only_searches_inbox(monkeypatch, tmp_path):

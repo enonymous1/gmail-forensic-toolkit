@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.62.0. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.63.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -229,7 +229,19 @@ of the top-level brand folders under `exports/`, read-only, printing
 the counts per class (exact, name drift, collisions, folders with no
 label, labels with no folder) and every drift row; `--plan-output`
 writes the full CSV. It binds on existence and names only, not
-message counts. Re-filing
+message counts. The drift it finds is fixed by `labels
+rename-folders`: it recomputes the drift set from the live labels
+and the disk on every run and renames each drifted folder to its
+live label's spelling — plan-first, only `--apply` executes it,
+`--plan-output` writes the plan CSV (directory, label,
+normalized_key, reports, frontmatter_old_brand). A destination
+that is already a different directory is skipped, never merged; a
+case-only rename is not a collision; an illegal target name is
+skipped, never sanitized. An apply re-checks each folder against
+the live labels before renaming it. Folders are renamed only —
+the reports inside keep the old Brand in frontmatter, which
+`labels repair` does not re-derive — and `index update` follows,
+since the index stores report paths. Re-filing
 the messages is `messages relabel`: it groups the deleted labels by
 sender address, lists each sender's messages (`from:{address}`) and
 applies the brand label with `batchModify` (1,000 per call), newest

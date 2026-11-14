@@ -585,5 +585,100 @@ def verify(
         typer.echo(line)
 
 
+@app.command("rename-folders")
+def rename_folders(
+    exports_dir: Path = typer.Option(
+        Path("exports"),
+        "--exports-dir",
+        help="Directory holding the imported reports (one folder per brand).",
+    ),
+    plan_output: Path | None = typer.Option(
+        None,
+        "--plan-output",
+        help=(
+            "Write the plan to this CSV (columns: directory, label, "
+            "normalized_key, reports, frontmatter_old_brand) so it can "
+            "be reviewed before an apply."
+        ),
+    ),
+    apply: bool = typer.Option(
+        False,
+        "--apply",
+        help=(
+            "Execute the plan: rename each drifted folder to its live "
+            "label's spelling. Without it, only the plan is printed "
+            "(and written, with --plan-output) and nothing changes."
+        ),
+    ),
+) -> None:
+    """Rename brand folders to their live label's spelling.
+
+    The drift ``labels verify`` finds — a folder carrying the
+    pre-merge spelling while the live label moved on (``Homedepot``
+    vs ``Home Depot``) — splits the brand across two folders on the
+    next archive run, since new reports file under the canonical
+    name. This renames the folder to the label. It defaults to the
+    plan (printed, and written to CSV with ``--plan-output``); only
+    ``--apply`` executes it. The plan is recomputed from the live
+    labels and the disk on every run, and an apply re-checks each
+    folder against the live labels before renaming it, so a stale
+    plan cannot move the wrong thing. A folder whose destination is
+    already a different directory is skipped with both folders left
+    in place; a case-only rename (``GitHub`` -> ``Github``) is not
+    a collision. Folders are renamed only — the reports inside
+    still carry the old spelling in their Brand frontmatter, and
+    ``labels repair`` does not re-derive Brand. Run
+    ``gmail-toolkit index update`` afterwards: the index stores
+    report paths.
+    """
+    from ..labels_rename_folders import (
+        apply_rename_plan,
+        build_rename_plan,
+        rename_plan_summary,
+        write_rename_plan_csv,
+    )
+
+    service = get_gmail_service()
+    try:
+        plan = build_rename_plan(service, exports_dir)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    if plan_output is not None:
+        written = write_rename_plan_csv(plan, plan_output)
+        typer.echo(f"Plan written to {written}")
+    for line in rename_plan_summary(plan):
+        typer.echo(line)
+    if not plan.renames and not plan.skipped:
+        return
+    if not apply:
+        typer.echo("\nPlan only — re-run with --apply to execute it.")
+        return
+    typer.echo("\nApplying the plan...")
+    result = apply_rename_plan(service, plan)
+    typer.echo(
+        f"\n{result.renamed} folder(s) renamed, "
+        f"{len(result.skipped)} skipped, {len(result.failed)} failed."
+    )
+    if result.skipped:
+        typer.echo(f"{len(result.skipped)} skipped:")
+        for note in result.skipped[:20]:
+            typer.echo(f"  {note}")
+        if len(result.skipped) > 20:
+            typer.echo(f"  ... and {len(result.skipped) - 20} more")
+    if result.failed:
+        typer.echo(f"{len(result.failed)} failed:")
+        for note in result.failed[:20]:
+            typer.echo(f"  {note}")
+        if len(result.failed) > 20:
+            typer.echo(f"  ... and {len(result.failed) - 20} more")
+    if result.renamed:
+        typer.echo(
+            "Run `gmail-toolkit index update` to load the new paths "
+            "into the search index."
+        )
+    if result.skipped or result.failed:
+        raise typer.Exit(code=1)
+
+
 if __name__ == "__main__":
     app()

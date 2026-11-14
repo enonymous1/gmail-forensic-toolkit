@@ -109,7 +109,30 @@ What it does, in one line each:
   nested (`INBOX/By Sender/*`) labels are excluded and counted in the summary, as are the reserved
   top-level folders (`labels/`, `deals/`, `filters/`, `calendar/`). Read-only — no Gmail writes, no
   file moves — and it deliberately does not compare message counts: the details file is a point-in-time
-  snapshot, so counts drift legitimately after any archive run. Re-filing the messages is
+  snapshot, so counts drift legitimately after any archive run.
+  The drift it finds is fixed by `labels rename-folders`: it
+  recomputes the drift set from the live labels and the disk on
+  every run — never from a stale CSV — and renames each drifted
+  folder to its live label's spelling, so the next archive run
+  files under one folder instead of splitting the brand across
+  two. It defaults to the plan (printed, and written to CSV with
+  `--plan-output`: directory, label, normalized_key, reports,
+  frontmatter_old_brand); only `--apply` executes it. A folder
+  whose destination is already a different directory is skipped
+  with both folders left in place, never merged; a case-only
+  rename (`GitHub` -> `Github`) is not a collision; a label
+  carrying a character Windows forbids in a directory name is
+  skipped as unrenamable, never sanitized. An apply re-lists the
+  live labels and renames only folders still in the drift set
+  with the same target spelling, so a stale plan cannot move the
+  wrong thing; a failed rename reports and the run continues,
+  and the exit code is non-zero when anything was skipped or
+  failed at apply time. Folders are renamed only — the reports
+  inside still carry the old spelling in their Brand
+  frontmatter, and `labels repair` does not re-derive Brand, so
+  the plan's frontmatter count shows the size of that follow-up.
+  Run `gmail-toolkit index update` afterwards: the index stores
+  report paths. Re-filing the messages is
   `messages relabel`: it groups the deleted labels by sender
   address, lists each sender's messages (`from:{address}`) and
   applies the brand label with `batchModify` (1,000 per call),

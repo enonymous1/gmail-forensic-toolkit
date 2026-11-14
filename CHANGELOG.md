@@ -1,5 +1,40 @@
 # Changelog
 
+## 2.63.0 — 2026-11-14
+
+- **Folder rename (`labels rename-folders`).** `labels verify` found
+  the drift — 55 brand folders still carrying the pre-merge spelling
+  (`Homedepot`) while the live label is now `Home Depot` — and new
+  archives file under the canonical name, so those brands split
+  across two folders going forward unless the old folder is
+  renamed. `labels rename-folders` is that rename, plan-first like
+  `labels merge`: it recomputes the drift set from the live labels
+  (one `labels.list` call, 1 quota unit) and the disk on every run,
+  never from a stale CSV, and prints the plan (folder -> live label,
+  report count, and how many reports still carry the old brand in
+  frontmatter) with `--plan-output <file.csv>` writing every row
+  (directory, label, normalized_key, reports,
+  frontmatter_old_brand); only `--apply` executes it. A folder
+  whose destination is already a different directory is skipped
+  with both folders left in place, never merged; a case-only rename
+  (`GitHub` -> `Github`) is not a collision. A label carrying a
+  character Windows forbids in a directory name is skipped as
+  unrenamable — the target is never sanitized, the folder must
+  equal the label. An apply re-lists the live labels and renames
+  only folders still in the drift set with the same target spelling;
+  a source that is gone, a destination that appeared, or a label
+  that changed or vanished is skipped, a failed rename reports and
+  the run continues, and the exit code is non-zero when anything
+  was skipped or failed at apply time. Each rename is one atomic
+  `os.rename`, so a re-run after a partial apply picks up the
+  remainder. Folders are renamed only: the reports inside still
+  carry the old spelling in their Brand frontmatter, and `labels
+  repair` does not re-derive Brand — the plan column shows the size
+  of that follow-up. Run `gmail-toolkit index update` afterwards:
+  the index stores report paths. Verified against the real first
+  verify run: the plan yields exactly its 55 pairs, no more, no
+  fewer.
+
 ## 2.62.0 — 2026-11-14
 
 - **Labels verify (`labels verify`).** Nothing checked that the live

@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.62.0 — 2026-11-14
+
+- **Labels verify (`labels verify`).** Nothing checked that the live
+  labels still matched the export brand folders — a label deleted
+  live leaves an orphaned folder, a label created for a sender with
+  no archived reports has no folder, and a folder can still carry
+  the pre-merge spelling while the live label moved on. `labels
+  verify` is the read-only check: one `labels.list` call (1 quota
+  unit) plus a scan of the top-level directories under
+  `--exports-dir`, matched on the same normalized key `labels merge`
+  uses. It prints counts per class (exact, name drift, collisions,
+  folder-no-label, label-no-folder) plus the exclusion counts
+  (system, `CATEGORY_*`, nested `INBOX/By Sender/*` labels;
+  reserved `labels/`/`deals/`/`filters/`/`calendar/` folders),
+  every drift/collision/orphan-folder row, and the first 20
+  orphan-label rows; `--plan-output <file.csv>` writes every row
+  (class, directory, label, normalized_key). No `--apply` — there is
+  nothing to apply. It deliberately does not compare per-folder
+  report counts against label message counts: the details file is a
+  point-in-time snapshot, so counts drift legitimately after any
+  archive run.
+
 ## 2.61.0 — 2026-11-13
 
 - **Derived root (`derived/`) + `exports migrate`.** Everything used to

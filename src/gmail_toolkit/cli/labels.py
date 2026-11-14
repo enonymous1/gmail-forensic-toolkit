@@ -538,5 +538,52 @@ def merge(
             typer.echo(f"  ... and {len(result.skipped) - 20} more")
 
 
+@app.command()
+def verify(
+    exports_dir: Path = typer.Option(
+        Path("exports"),
+        "--exports-dir",
+        help="Directory holding the imported reports (one folder per brand).",
+    ),
+    plan_output: Path | None = typer.Option(
+        None,
+        "--plan-output",
+        help=(
+            "Write every row to this CSV (columns: class, directory, "
+            "label, normalized_key) so the full list can be reviewed."
+        ),
+    ),
+) -> None:
+    """Check the live labels match the export brand folders.
+
+    Read-only: one ``labels.list`` call (1 quota unit) plus a scan of
+    the top-level directories under ``--exports-dir``. Prints the
+    counts per class — exact matches, name drift (same normalized
+    name, different spelling), collisions (one key, several members),
+    folders with no live label, live labels with no folder — and
+    every drift, collision, and orphan-folder row. Only the first 20
+    label-no-folder rows print; ``--plan-output`` writes every row
+    to a CSV. Counts are deliberately not compared: the details file
+    is a point-in-time snapshot, so they drift legitimately after
+    any archive run.
+    """
+    from ..labels_verify import (
+        build_verify_report,
+        verify_summary,
+        write_verify_plan_csv,
+    )
+
+    service = get_gmail_service()
+    try:
+        report = build_verify_report(service, exports_dir)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    if plan_output is not None:
+        written = write_verify_plan_csv(report, plan_output)
+        typer.echo(f"Plan written to {written}")
+    for line in verify_summary(report):
+        typer.echo(line)
+
+
 if __name__ == "__main__":
     app()

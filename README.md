@@ -99,7 +99,17 @@ What it does, in one line each:
   (`--details`, defaulting to
   `derived/labels/details/joined_label_details.json` when it
   exists (falling back to the old `exports/` location) or a live fetch; each delete re-checks the label is
-  still empty before deleting it. Re-filing the messages is
+  still empty before deleting it. That binding is checked by `labels verify`: one `labels.list` call
+  (1 quota unit) plus a scan of the top-level brand folders under `exports/`, printed as counts per
+  class — exact matches, name drift (same normalized name, different spelling, e.g. a `Homedepot`
+  folder against the live `Home Depot` label), collisions (one normalized name, several folders or
+  labels), folders with no live label, and live labels with no folder — with every drift, collision,
+  and orphan-folder row printed and only the first 20 orphan-label rows (the rest need `--plan-output`,
+  which writes every row to a CSV: class, directory, label, normalized_key). System, `CATEGORY_*`, and
+  nested (`INBOX/By Sender/*`) labels are excluded and counted in the summary, as are the reserved
+  top-level folders (`labels/`, `deals/`, `filters/`, `calendar/`). Read-only — no Gmail writes, no
+  file moves — and it deliberately does not compare message counts: the details file is a point-in-time
+  snapshot, so counts drift legitimately after any archive run. Re-filing the messages is
   `messages relabel`: it groups the deleted labels by sender
   address, lists each sender's messages (`from:{address}`) and
   applies the brand label with `batchModify` (1,000 per call),

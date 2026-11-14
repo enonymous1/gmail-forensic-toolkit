@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.61.0. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.62.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -223,7 +223,13 @@ same plan. Empty system labels are excluded and named in the plan
 details file (`--details`, defaulting to
 `exports/labels/details/joined_label_details.json` when it
 exists) or a live fetch; each delete re-checks the label is still
-empty before deleting it. Re-filing
+empty before deleting it. Whether the live labels still match the
+folders is `labels verify`'s job: one `labels.list` call plus a scan
+of the top-level brand folders under `exports/`, read-only, printing
+the counts per class (exact, name drift, collisions, folders with no
+label, labels with no folder) and every drift row; `--plan-output`
+writes the full CSV. It binds on existence and names only, not
+message counts. Re-filing
 the messages is `messages relabel`: it groups the deleted labels by
 sender address, lists each sender's messages (`from:{address}`) and
 applies the brand label with `batchModify` (1,000 per call), newest

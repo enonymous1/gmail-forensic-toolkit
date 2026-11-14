@@ -29,6 +29,7 @@ from ..messages_relabel import (
     plan_summary,
     write_plan_csv,
 )
+from ..paths import resolve_derived_dir
 from .validators import positive_int_callback
 
 logger = logging.getLogger(__name__)
@@ -208,6 +209,12 @@ def extract_deals(
     exports_dir: Path = typer.Option(
         Path("exports"), "--exports-dir", help="Root directory for exports."
     ),
+    derived_dir: Path | None = typer.Option(
+        None,
+        "--derived-dir",
+        help="Derived root for the deal extracts (default: <parent of "
+        "exports-dir>/derived).",
+    ),
 ) -> None:
     """Extract deal listings from archived Slickdeals digests.
 
@@ -215,7 +222,7 @@ def extract_deals(
     sender, parses each message's saved .eml plain-text part for
     deal blocks (store, title, deal price, list price, score,
     link), and writes one CSV and one JSON under
-    ``exports/deals/``. Local only — no Gmail API calls. The same
+    ``derived/deals/``. Local only — no Gmail API calls. The same
     deal repeating across digests is one row per occurrence, with
     the source email's date and message id on each row. Two honest
     limits: the links are Slickdeals tracking redirects, kept
@@ -231,7 +238,9 @@ def extract_deals(
             )
     typer.echo(f"Extracting deals from {', '.join(senders)}...")
     deals, stats = extract_deals_from_exports(exports_dir, senders)
-    csv_path, json_path = deals_output_paths(exports_dir, senders)
+    csv_path, json_path = deals_output_paths(
+        resolve_derived_dir(exports_dir, derived_dir), senders
+    )
     write_deals_csv(deals, csv_path)
     write_deals_json(deals, json_path)
     for line in extract_summary(stats):

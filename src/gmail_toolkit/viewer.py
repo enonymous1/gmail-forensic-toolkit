@@ -28,7 +28,7 @@ import yaml
 from flask import Flask, Response, abort, render_template, request
 
 from .mbox_parser import parse_message, prepare_preview_html
-from .paths import iter_report_paths
+from .paths import default_derived_dir, first_existing, iter_report_paths
 
 # Reports per page on /reports. The list used to render every report
 # in one table, which is a ~100 MB page at 300k reports.
@@ -663,22 +663,35 @@ def _scan_facet_values(
 
 
 def _read_labels(root: Path) -> tuple[list[dict[str, Any]], str | None]:
-    """Read ``exports/labels/labels.json``; the second value is a warning.
+    """Read the label inventory; the second value is a warning.
 
-    A missing inventory is a normal empty state (no inventory exported
-    yet). A malformed file is not: the warning is shown on the page
-    rather than silently presenting an empty table as if it were true.
+    The derived root is checked first (``derived/labels/labels.json``,
+    the sibling of the exports dir), then the old location inside the
+    exports dir, so an account that has not migrated yet still works
+    — the fallback is flagged on the page. A missing inventory is a
+    normal empty state (no inventory exported yet). A malformed file
+    is not: the warning is shown on the page rather than silently
+    presenting an empty table as if it were true.
     """
-    path = root / "labels" / "labels.json"
-    if not path.exists():
+    new_path = default_derived_dir(root) / "labels" / "labels.json"
+    old_path = root / "labels" / "labels.json"
+    path = first_existing(new_path, old_path)
+    if path is None:
         return [], None
+    warning = None
+    if path == old_path:
+        warning = (
+            f"Label inventory read from {old_path} (old location); "
+            "run `exports migrate` to move it to derived/labels/."
+        )
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError) as exc:
         return [], f"Could not read {path}: {exc}"
     if not isinstance(data, list):
         return [], f"Unexpected label inventory shape in {path}: expected a list."
-    return [row for row in data if isinstance(row, dict)], None
+    rows = [row for row in data if isinstance(row, dict)]
+    return rows, warning
 
 
 def _read_filters(root: Path) -> tuple[list[dict[str, Any]], str | None]:

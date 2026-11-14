@@ -60,6 +60,37 @@ def ensure_directory(path: str | Path) -> Path:
     return directory
 
 
+def default_derived_dir(exports_dir: str | Path) -> Path:
+    """The derived root for *exports_dir*: its sibling named ``derived``.
+
+    Derived outputs (label inventories, deal extracts) live beside the
+    message archive, not inside it — ``exports/`` holds the per-brand
+    report tree, ``derived/`` holds the small aggregates a human
+    actually wants to find. For the default ``exports`` that is
+    ``derived`` in the working directory.
+    """
+    return Path(exports_dir).parent / "derived"
+
+
+def resolve_derived_dir(
+    exports_dir: str | Path, derived_dir: str | Path | None
+) -> Path:
+    """The effective derived root: *derived_dir*, or its default."""
+    return (
+        Path(derived_dir)
+        if derived_dir is not None
+        else default_derived_dir(exports_dir)
+    )
+
+
+def first_existing(*paths: Path) -> Path | None:
+    """The first of *paths* that is an existing file, or None."""
+    for path in paths:
+        if path.is_file():
+            return path
+    return None
+
+
 def write_text_atomic(path: str | Path, text: str) -> None:
     """Write *text* to *path* via a temp file in the same directory + rename.
 

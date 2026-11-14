@@ -3,7 +3,7 @@
 Carried over from ``ss-gmail``'s label utilities, which wrote one JSON
 file per label under a hardcoded macOS path and joined them with a
 separate script. Here the list response and the per-label details are
-both plain JSON under ``exports/labels/`` in the working directory, and
+both plain JSON under ``derived/labels/`` in the working directory, and
 no sender, message, or calendar data is involved: this is read-only.
 """
 
@@ -26,7 +26,12 @@ from ..index_db import (
     count_labels_from_reports,
     repair_report_labels,
 )
-from ..paths import ensure_directory, sanitize_filename, write_text_atomic
+from ..paths import (
+    ensure_directory,
+    resolve_derived_dir,
+    sanitize_filename,
+    write_text_atomic,
+)
 from ..services import GmailService
 
 logger = logging.getLogger(__name__)
@@ -142,26 +147,43 @@ def export_details(service: GmailService, output_dir: Path) -> tuple[int, int]:
 
 @app.command()
 def inventory(
-    output: Path = typer.Option(
-        Path("exports") / "labels" / "labels.json",
+    output: Path | None = typer.Option(
+        None,
         "--output",
-        help="Where to write the label list JSON. A timestamped "
+        help="Where to write the label list JSON (default: "
+        "<derived-dir>/labels/labels.json). A timestamped "
         "snapshot is also left under <parent>/snapshots/<timestamp>/; "
         "the file here stays the latest.",
     ),
+    derived_dir: Path | None = typer.Option(
+        None,
+        "--derived-dir",
+        help="Derived root holding the label outputs (default: "
+        "derived in the working directory).",
+    ),
 ) -> None:
     """List every label and write the list response to JSON."""
-    export_inventory(get_gmail_service(), output)
+    target = output or (
+        resolve_derived_dir(Path("exports"), derived_dir) / "labels" / "labels.json"
+    )
+    export_inventory(get_gmail_service(), target)
 
 
 @app.command()
 def details(
-    output_dir: Path = typer.Option(
-        Path("exports") / "labels" / "details",
+    output_dir: Path | None = typer.Option(
+        None,
         "--output-dir",
-        help="Directory for one JSON file per label plus the joined file. "
+        help="Directory for one JSON file per label plus the joined file "
+        "(default: <derived-dir>/labels/details). "
         "A timestamped snapshot is also left under "
         "<parent>/snapshots/<timestamp>/; the directory here stays the latest.",
+    ),
+    derived_dir: Path | None = typer.Option(
+        None,
+        "--derived-dir",
+        help="Derived root holding the label outputs (default: "
+        "derived in the working directory).",
     ),
 ) -> None:
     """Fetch every label's detail and write one JSON file per label.
@@ -170,7 +192,10 @@ def details(
     combined array, matching the join step the old project ran separately.
     Labels whose detail request fails are skipped and counted.
     """
-    export_details(get_gmail_service(), output_dir)
+    target = output_dir or (
+        resolve_derived_dir(Path("exports"), derived_dir) / "labels" / "details"
+    )
+    export_details(get_gmail_service(), target)
 
 
 def _normalize_system_label(name: str) -> str:
@@ -220,7 +245,13 @@ def from_takeout(
         None,
         "--output",
         help="Where to write the inventory JSON"
-        " (default: <exports-dir>/labels/labels.json).",
+        " (default: <derived-dir>/labels/labels.json).",
+    ),
+    derived_dir: Path | None = typer.Option(
+        None,
+        "--derived-dir",
+        help="Derived root holding the label outputs (default: "
+        "<parent of exports-dir>/derived).",
     ),
 ) -> None:
     """Build the label inventory from the imported Takeout, offline.
@@ -231,7 +262,9 @@ def from_takeout(
     """
     if not exports_dir.is_dir():
         raise typer.BadParameter(f"No exports directory: {exports_dir}")
-    target = output if output is not None else exports_dir / "labels" / "labels.json"
+    target = output or (
+        resolve_derived_dir(exports_dir, derived_dir) / "labels" / "labels.json"
+    )
     counts = count_labels_from_index(exports_dir / "index.db")
     if counts is not None:
         source = f"index {exports_dir / 'index.db'}"
@@ -438,9 +471,10 @@ def merge(
         help=(
             "Joined label details JSON to take message counts from "
             "(the file `labels details` writes). Defaults to "
-            "exports/labels/details/joined_label_details.json when it "
-            "exists; otherwise the counts are fetched live for every "
-            "label."
+            "derived/labels/details/joined_label_details.json when it "
+            "exists, falling back to "
+            "exports/labels/details/joined_label_details.json; "
+            "otherwise the counts are fetched live for every label."
         ),
     ),
     apply: bool = typer.Option(

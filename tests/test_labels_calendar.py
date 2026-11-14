@@ -94,7 +94,7 @@ def test_labels_inventory_writes_json(monkeypatch, tmp_path):
     assert result.exit_code == 0, result.output
     assert "Archive-Brands/Example" in result.output
     saved = json.loads(
-        (tmp_path / "exports" / "labels" / "labels.json").read_text(encoding="utf-8")
+        (tmp_path / "derived" / "labels" / "labels.json").read_text(encoding="utf-8")
     )
     assert saved == _LABELS
 
@@ -110,7 +110,7 @@ def test_labels_details_writes_per_label_and_joined(monkeypatch, tmp_path):
         result = runner.invoke(app, ["labels", "details"])
     assert result.exit_code == 0, result.output
     assert "1 skipped" in result.output
-    details_dir = tmp_path / "exports" / "labels" / "details"
+    details_dir = tmp_path / "derived" / "labels" / "details"
     assert (
         json.loads((details_dir / "INBOX.json").read_text(encoding="utf-8"))
         == (_DETAILS["INBOX"])
@@ -128,7 +128,7 @@ def test_labels_inventory_writes_snapshot(monkeypatch, tmp_path):
         patch.chdir(tmp_path)
         result = runner.invoke(app, ["labels", "inventory"])
     assert result.exit_code == 0, result.output
-    labels_dir = tmp_path / "exports" / "labels"
+    labels_dir = tmp_path / "derived" / "labels"
     saved = json.loads((labels_dir / "labels.json").read_text(encoding="utf-8"))
     assert saved == _LABELS
     snapshots = list((labels_dir / "snapshots").iterdir())
@@ -149,9 +149,9 @@ def test_labels_details_writes_snapshot(monkeypatch, tmp_path):
         patch.chdir(tmp_path)
         result = runner.invoke(app, ["labels", "details"])
     assert result.exit_code == 0, result.output
-    details_dir = tmp_path / "exports" / "labels" / "details"
+    details_dir = tmp_path / "derived" / "labels" / "details"
     assert (details_dir / "INBOX.json").is_file()
-    snapshots = list((tmp_path / "exports" / "labels" / "snapshots").iterdir())
+    snapshots = list((tmp_path / "derived" / "labels" / "snapshots").iterdir())
     assert len(snapshots) == 1
     snap_details = snapshots[0] / "details"
     assert (
@@ -188,9 +188,14 @@ def test_labels_from_takeout_writes_snapshot(tmp_path: Path) -> None:
     result = runner.invoke(app, ["labels", "from-takeout", "--exports-dir", str(root)])
     assert result.exit_code == 0, result.output
     assert (
-        json.loads((root / "labels" / "labels.json").read_text(encoding="utf-8")) == []
+        json.loads(
+            (tmp_path / "derived" / "labels" / "labels.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        == []
     )
-    snapshots = list((root / "labels" / "snapshots").iterdir())
+    snapshots = list((tmp_path / "derived" / "labels" / "snapshots").iterdir())
     assert len(snapshots) == 1
     assert json.loads((snapshots[0] / "labels.json").read_text(encoding="utf-8")) == []
     assert "Snapshot:" in result.output
@@ -430,7 +435,9 @@ def test_labels_from_takeout_uses_index(tmp_path: Path) -> None:
     result = runner.invoke(app, ["labels", "from-takeout", "--exports-dir", str(root)])
     assert result.exit_code == 0, result.output
     assert "from index" in result.output
-    data = json.loads((root / "labels" / "labels.json").read_text(encoding="utf-8"))
+    data = json.loads(
+        (tmp_path / "derived" / "labels" / "labels.json").read_text(encoding="utf-8")
+    )
     assert data == [
         {
             "id": "INBOX",
@@ -475,7 +482,9 @@ def test_labels_from_takeout_falls_back_to_reports(tmp_path: Path) -> None:
     result = runner.invoke(app, ["labels", "from-takeout", "--exports-dir", str(root)])
     assert result.exit_code == 0, result.output
     assert "from reports" in result.output
-    data = json.loads((root / "labels" / "labels.json").read_text(encoding="utf-8"))
+    data = json.loads(
+        (tmp_path / "derived" / "labels" / "labels.json").read_text(encoding="utf-8")
+    )
     assert [(row["name"], row["messagesTotal"]) for row in data] == [
         ("INBOX", 3),
         ("Receipts", 2),
@@ -497,7 +506,9 @@ def test_labels_from_takeout_empty_exports(tmp_path: Path) -> None:
     root.mkdir()
     result = runner.invoke(app, ["labels", "from-takeout", "--exports-dir", str(root)])
     assert result.exit_code == 0, result.output
-    data = json.loads((root / "labels" / "labels.json").read_text(encoding="utf-8"))
+    data = json.loads(
+        (tmp_path / "derived" / "labels" / "labels.json").read_text(encoding="utf-8")
+    )
     assert data == []
 
 

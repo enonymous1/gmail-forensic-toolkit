@@ -308,11 +308,11 @@ def extract_deals_from_exports(
 
 
 def deals_output_paths(
-    exports_dir: Path,
+    derived_dir: Path,
     sender_addresses: Iterable[str],
     stamp: str | None = None,
 ) -> tuple[Path, Path]:
-    """Timestamped CSV + JSON paths under ``exports/deals/``.
+    """Timestamped CSV + JSON paths under ``<derived>/deals/``.
 
     The stem names the sender ("slickdeals" for the default pair,
     the sanitized address otherwise) and the run timestamp, so one
@@ -327,7 +327,7 @@ def deals_output_paths(
         slug = sanitize_filename(senders[0].replace("@", "_at_").replace(".", "_"))
     else:
         slug = "deals"
-    base = ensure_directory(exports_dir / "deals") / f"{slug}-deals-{stamp}"
+    base = ensure_directory(derived_dir / "deals") / f"{slug}-deals-{stamp}"
     return base.with_suffix(".csv"), base.with_suffix(".json")
 
 

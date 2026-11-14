@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.61.0 — 2026-11-13
+
+- **Derived root (`derived/`) + `exports migrate`.** Everything used to
+  hang off one `--exports-dir`: the 328k message reports in ~1,900
+  brand folders, plus the small derived artifacts a human wants to
+  find. The aggregates now live in a sibling root instead —
+  `derived/labels/` (inventory, details, snapshots) and
+  `derived/deals/` (timestamped CSV/JSON) — while `exports/` keeps
+  the message archive plus `index.db` and `tags.db`, which stay
+  put. New writes go to `derived/` by default (`labels inventory`,
+  `labels details`, `labels from-takeout`, `messages extract-deals`,
+  and the `labels merge --details` default), each with a
+  `--derived-dir` override. Every reader of the old paths checks
+  the new location first and falls back to the old one with a log
+  note (viewer Labels page, `filters export`, `labels merge`,
+  `index update`), so nothing breaks before migrating. `exports
+  migrate` moves the existing files (plan-first, `--plan-output`,
+  only `--apply` executes): copy, verify by size, then delete the
+  source; a destination file is never overwritten — a collision is
+  skipped and both copies stay — and the old directories come down
+  only when nothing is left in them. `filters/` and `calendar/`
+  stay under `exports/` for now; they are later migrations if
+  wanted.
+
 ## 2.60.0 — 2026-11-13
 
 - **Deal extractor (`messages extract-deals`).** Slickdeals is the

@@ -60,11 +60,16 @@ from .services import GmailService
 logger = logging.getLogger(__name__)
 
 # The joined details file `labels details` writes, when the plan
-# runs from the working directory that holds it. Counts come from
-# this file when it exists, so the plan costs one list call instead
-# of a full live details fetch; without it the counts are fetched
-# live for every label.
+# runs from the working directory that holds it. The derived root is
+# checked first; the old exports/ location is the fallback for
+# accounts that have not migrated yet. Counts come from this file
+# when it exists, so the plan costs one list call instead of a full
+# live details fetch; without it the counts are fetched live for
+# every label.
 DEFAULT_DETAILS_PATH = (
+    Path("derived") / "labels" / "details" / "joined_label_details.json"
+)
+LEGACY_DETAILS_PATH = (
     Path("exports") / "labels" / "details" / "joined_label_details.json"
 )
 
@@ -272,9 +277,23 @@ def build_merge_plan(
             raise ValueError(f"Cannot read label details from {details_path}")
         counts_source = f"details file {details_path}"
     else:
-        counts_by_id = load_details_file(DEFAULT_DETAILS_PATH)
-        if counts_by_id is not None:
-            counts_source = f"details file {DEFAULT_DETAILS_PATH}"
+        for candidate in (DEFAULT_DETAILS_PATH, LEGACY_DETAILS_PATH):
+            counts_by_id = load_details_file(candidate)
+            if counts_by_id is not None:
+                counts_source = f"details file {candidate}"
+                if candidate == LEGACY_DETAILS_PATH:
+                    logger.info(
+                        "Label details read from %s (old location); "
+                        "run `exports migrate` to move it to derived/",
+                        candidate,
+                    )
+                    typer.echo(
+                        "Note: details read from the old location "
+                        f"{candidate}; run `exports migrate` to move "
+                        "it to derived/.",
+                        err=True,
+                    )
+                break
     if counts_by_id is None:
         typer.echo(f"Fetching live details for {len(labels):,} label(s)...", err=True)
         counts_by_id = {}
@@ -595,6 +614,7 @@ def apply_merge_plan(service: GmailService, plan: MergePlan) -> MergeResult:
 
 __all__ = [
     "DEFAULT_DETAILS_PATH",
+    "LEGACY_DETAILS_PATH",
     "MergeDeleteOp",
     "MergeOp",
     "MergePlan",

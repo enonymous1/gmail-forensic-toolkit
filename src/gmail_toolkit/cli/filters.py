@@ -18,12 +18,14 @@ import creates new filters (new IDs, duplicates allowed) and
 auto-creates any label named in a ``label`` property. The XML uses
 label *names*; the API uses opaque label IDs, so a live filter's
 ``addLabelIds`` entries are resolved to names via the labels
-inventory (``exports/labels/labels.json``) when it exists.
+inventory (``derived/labels/labels.json``, falling back to
+``exports/labels/labels.json``) when it exists.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import re
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
@@ -34,8 +36,15 @@ import typer
 
 from ..auth import get_gmail_service
 from ..gmail_api import list_filters
-from ..paths import ensure_directory, write_text_atomic
+from ..paths import (
+    default_derived_dir,
+    ensure_directory,
+    first_existing,
+    write_text_atomic,
+)
 from ..services import GmailService
+
+logger = logging.getLogger(__name__)
 
 app = typer.Typer(help="Export the Gmail filter list as JSON or import XML.")
 
@@ -656,9 +665,15 @@ def export_cmd(
     """Export filters as Gmail's web-UI import XML."""
     labels_path = labels
     if labels_path is None:
-        default = Path("exports") / "labels" / "labels.json"
-        if default.is_file():
-            labels_path = default
+        new_default = default_derived_dir(Path("exports")) / "labels" / "labels.json"
+        old_default = Path("exports") / "labels" / "labels.json"
+        labels_path = first_existing(new_default, old_default)
+        if labels_path is not None and labels_path == old_default:
+            logger.info(
+                "Label inventory read from %s (old location); "
+                "run `exports migrate` to move it to derived/",
+                labels_path,
+            )
     export_filters_xml(source, output, labels_path)
 
 

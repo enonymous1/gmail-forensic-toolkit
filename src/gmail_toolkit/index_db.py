@@ -61,6 +61,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import re
 import sqlite3
 from collections import Counter
@@ -74,7 +75,14 @@ import yaml
 
 from .branding import load_brands, resolve_brand_from_map
 from .dates import wallclock_to_epoch
-from .paths import iter_report_paths, write_text_atomic
+from .paths import (
+    default_derived_dir,
+    first_existing,
+    iter_report_paths,
+    write_text_atomic,
+)
+
+logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = "7"
 
@@ -417,12 +425,26 @@ def _as_int(value: Any) -> int | None:
 
 
 def _read_labels(root: Path) -> list[dict[str, Any]]:
-    """Normalise ``labels.json`` rows, or [] when there is no inventory."""
+    """Normalise ``labels.json`` rows, or [] when there is no inventory.
+
+    The derived root is checked first (``derived/labels/labels.json``,
+    the sibling of the exports dir), then the old location inside the
+    exports dir, so an account that has not migrated yet still loads
+    its inventory into the index — the fallback is logged.
+    """
     import json
 
-    path = root / "labels" / "labels.json"
-    if not path.exists():
+    new_path = default_derived_dir(root) / "labels" / "labels.json"
+    old_path = root / "labels" / "labels.json"
+    path = first_existing(new_path, old_path)
+    if path is None:
         return []
+    if path == old_path:
+        logger.info(
+            "Label inventory read from %s (old location); "
+            "run `exports migrate` to move it to derived/",
+            path,
+        )
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError):

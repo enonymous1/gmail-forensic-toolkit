@@ -326,16 +326,16 @@ def test_extract_deals_single_sender_filter(tmp_path: Path) -> None:
 
 def test_deals_output_paths(tmp_path: Path) -> None:
     csv_path, json_path = deals_output_paths(
-        tmp_path / "exports", DEFAULT_SENDERS, stamp="2026-11-13-172200"
+        tmp_path / "derived", DEFAULT_SENDERS, stamp="2026-11-13-172200"
     )
     assert csv_path == (
-        tmp_path / "exports" / "deals" / "slickdeals-deals-2026-11-13-172200.csv"
+        tmp_path / "derived" / "deals" / "slickdeals-deals-2026-11-13-172200.csv"
     )
     assert json_path == (
-        tmp_path / "exports" / "deals" / "slickdeals-deals-2026-11-13-172200.json"
+        tmp_path / "derived" / "deals" / "slickdeals-deals-2026-11-13-172200.json"
     )
     custom_csv, _ = deals_output_paths(
-        tmp_path / "exports", ["deals@other.example"], stamp="2026-11-13-172200"
+        tmp_path / "derived", ["deals@other.example"], stamp="2026-11-13-172200"
     )
     assert custom_csv.name == "deals_at_other_example-deals-2026-11-13-172200.csv"
 
@@ -368,8 +368,8 @@ def test_cli_extract_deals(tmp_path: Path) -> None:
     assert "0 unparsed 'View Deal' block(s)" in result.output
     assert "1 without a saved .eml" in result.output
     assert "1 with no plain-text part" in result.output
-    csv_files = list((exports / "deals").glob("slickdeals-deals-*.csv"))
-    json_files = list((exports / "deals").glob("slickdeals-deals-*.json"))
+    csv_files = list((tmp_path / "derived" / "deals").glob("slickdeals-deals-*.csv"))
+    json_files = list((tmp_path / "derived" / "deals").glob("slickdeals-deals-*.json"))
     assert len(csv_files) == 1
     assert len(json_files) == 1
     rows = list(csv.DictReader(csv_files[0].open(newline="", encoding="utf-8")))

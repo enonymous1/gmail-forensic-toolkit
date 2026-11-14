@@ -48,10 +48,10 @@ What it does, in one line each:
 - **Restore** forensic Markdown from cached JSON payloads, without touching
   the Gmail API at all.
 - **Labels** — export the whole label inventory. `labels inventory` writes
-  the list response to `exports/labels/labels.json`; `labels details`
+  the list response to `derived/labels/labels.json`; `labels details`
   writes one JSON file per label plus a joined file, with per-label counts.
   Each run also leaves a timestamped snapshot under
-  `exports/labels/snapshots/<timestamp>/` (the file at the fixed path stays
+  `derived/labels/snapshots/<timestamp>/` (the file at the fixed path stays
   the latest, which is what the viewer and the filters commands read), so a
   label change can be diffed against the previous run.
   Read-only. `labels from-takeout` builds the same inventory offline from
@@ -97,8 +97,8 @@ What it does, in one line each:
   Empty system labels are excluded and named in the plan — system
   labels are never deleted. Counts come from a joined details file
   (`--details`, defaulting to
-  `exports/labels/details/joined_label_details.json` when it
-  exists) or a live fetch; each delete re-checks the label is
+  `derived/labels/details/joined_label_details.json` when it
+  exists (falling back to the old `exports/` location) or a live fetch; each delete re-checks the label is
   still empty before deleting it. Re-filing the messages is
   `messages relabel`: it groups the deleted labels by sender
   address, lists each sender's messages (`from:{address}`) and
@@ -115,7 +115,7 @@ What it does, in one line each:
   default, `--sender` for one address), parses each message's saved
   `.eml` plain-text part for deal blocks — store, title, deal price,
   list price, score, link — and writes one CSV and one JSON under
-  `exports/deals/` with a timestamped name. Every row carries the
+  `derived/deals/` with a timestamped name. Every row carries the
   source email's date and message id, and the same deal repeating
   across digests is one row per occurrence. Two honest limits: the
   links are Slickdeals tracking redirects, kept as-is, and the prices
@@ -149,7 +149,8 @@ What it does, in one line each:
   delete. Import creates new filters and
   auto-creates the labels they name. The XML uses label names; a live
   filter's opaque label IDs are resolved via the labels inventory
-  (`exports/labels/labels.json`) when it exists, and an ID that cannot
+  (`derived/labels/labels.json`, falling back to the old `exports/`
+  location) when it exists, and an ID that cannot
   be resolved is skipped with a warning rather than written as a
   wrongly-named label.
 - **Calendar** — export Google Calendar data as CSV. `calendar calendars`
@@ -403,6 +404,22 @@ gmail-toolkit index update
 
 ### Where exports land
 
+Two roots sit side by side in the working directory. `exports/` is
+the message archive; `derived/` holds the small aggregates a human
+wants to find, so they are not buried among ~1,900 brand folders:
+
+```
+exports/                 # message archive (per-brand reports)
+  <Brand>/<Sender>/      # forensic Markdown + .eml per message
+  index.db               # search index (derived cache, stays here)
+  tags.db                # tags sidecar (stays here)
+  filters/               # filter inventory + import XML (stays here)
+  calendar/              # calendar exports (stays here)
+derived/                 # derived outputs
+  labels/                # labels.json, details/, snapshots/
+  deals/                 # <sender>-deals-<timestamp>.csv + .json
+```
+
 Exports always land under `./exports` in the working directory, but the
 override flag differs by command:
 
@@ -411,14 +428,26 @@ override flag differs by command:
 | `scrape discovery` | `exports/Contact_Directory.csv` | `--output` |
 | `archive contact`, `archive recent`, `batch process` | `exports/<Brand>/<Sender>/` | `--exports-dir` |
 | `mbox import` | `exports/<Brand>/<Sender>/` | `--exports-dir` |
-| `messages extract-deals` | `exports/deals/<sender>-deals-<timestamp>.csv` + `.json` | `--exports-dir` |
-| `labels inventory` | `exports/labels/labels.json` | `--output` |
-| `labels details` | `exports/labels/details/` | `--output-dir` |
+| `messages extract-deals` | `derived/deals/<sender>-deals-<timestamp>.csv` + `.json` | `--exports-dir`, `--derived-dir` |
+| `labels inventory` | `derived/labels/labels.json` | `--output`, `--derived-dir` |
+| `labels details` | `derived/labels/details/` | `--output-dir`, `--derived-dir` |
+| `labels from-takeout` | `derived/labels/labels.json` | `--output`, `--exports-dir`, `--derived-dir` |
 | `filters list` | `exports/filters/filters.json` | `--output` |
 | `calendar calendars` | `exports/calendar/calendars.csv` | `--output` |
 | `calendar upcoming` | `exports/calendar/events/<calendar-id>/events.csv` | `--output` |
 | `calendar events` | `exports/calendar/events/<calendar-id>/events.csv` | `--output-dir` |
 | `digest summarize` | Prints to the terminal only | — |
+
+Before 2.61.0 the aggregates lived under `exports/labels/` and
+`exports/deals/`. `exports migrate` moves them to their new home:
+it prints the plan (and writes it to CSV with `--plan-output`) and
+only `--apply` executes it — copy, verify by size, then delete the
+source. A destination file is never overwritten (a collision is
+skipped and both copies stay), and the old directories come down
+only when nothing is left in them. Until you migrate, every reader
+checks `derived/` first and falls back to the old `exports/`
+location with a log note, so nothing breaks. `index.db` and
+`tags.db` stay under `exports/`; they are not part of the move.
 
 Two messages with the same timestamp and subject get a numeric suffix
 instead of overwriting each other.

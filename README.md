@@ -131,8 +131,36 @@ What it does, in one line each:
   inside still carry the old spelling in their Brand
   frontmatter, and `labels repair` does not re-derive Brand, so
   the plan's frontmatter count shows the size of that follow-up.
-  Run `gmail-toolkit index update` afterwards: the index stores
-  report paths. Re-filing the messages is
+  That follow-up is `labels rederive-brands`: for each report under
+  `exports/`, the frontmatter `Brand:` must equal its enclosing
+  brand folder's name, and where it differs only that line is
+  rewritten, preserving everything else byte-for-byte (it reuses the
+  frontmatter helpers `labels repair` uses). It is not `labels
+  repair` (mangled Labels blocks only) and not the index-level
+  `_rederive_brands` (index rows only) — this one fixes the files.
+  It defaults to the plan, grouped by folder (printed, and written
+  to CSV with `--plan-output`: folder, old_brand, new_brand,
+  reports); only `--apply` executes it. The plan lists every
+  Brand/folder mismatch it finds, not just the renamed folders, so
+  review it before applying. No Gmail calls — local only. Run
+  `gmail-toolkit index update` afterwards: the index stores brand
+  from frontmatter. The sender-string labels the relabel never
+  touched are cleaned up by `labels cleanup-senders`: it detects
+  the live labels whose name is a sender's full From header — a
+  quoted display name followed by an angle-bracketed address, e.g.
+  `"Sweet, Becky" <BSweet@novec.com>` — and moves each nested
+  oddball's messages onto its parent label with `batchModify`, then
+  deletes the oddball, or renames each top-level oddball to its
+  display name with `labels.patch`. A nested oddball whose parent
+  does not exist live is skipped, never created; a rename target
+  that already exists as a different label is skipped. It defaults
+  to the plan (printed, with a quota estimate, and written to CSV
+  with `--plan-output`: op, label, target, messages); only
+  `--apply` executes it. An apply re-checks each oddball is still
+  present with the same target, re-checks a moved label is empty
+  before deleting it, and re-checks a rename target is still free
+  before patching.
+  Re-filing the messages is
   `messages relabel`: it groups the deleted labels by sender
   address, lists each sender's messages (`from:{address}`) and
   applies the brand label with `batchModify` (1,000 per call),

@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.63.0. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.64.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -240,8 +240,18 @@ case-only rename is not a collision; an illegal target name is
 skipped, never sanitized. An apply re-checks each folder against
 the live labels before renaming it. Folders are renamed only —
 the reports inside keep the old Brand in frontmatter, which
-`labels repair` does not re-derive — and `index update` follows,
-since the index stores report paths. Re-filing
+`labels repair` does not re-derive — that follow-up is `labels
+rederive-brands`, which rewrites only the Brand line in each
+mismatched report (plan-first, `--plan-output` writes folder,
+old_brand, new_brand, reports), and `index update` follows, since
+the index stores brand from frontmatter. The sender-string labels
+are cleaned up by `labels cleanup-senders`: nested oddballs move
+onto their parent label and are deleted (only when the parent
+exists live), top-level oddballs are renamed to their display
+name — plan-first, `--plan-output` writes op, label, target,
+messages, and an apply re-checks each oddball is still present,
+re-checks a moved label is empty before deleting it, and
+re-checks a rename target is still free. Re-filing
 the messages is `messages relabel`: it groups the deleted labels by
 sender address, lists each sender's messages (`from:{address}`) and
 applies the brand label with `batchModify` (1,000 per call), newest

@@ -211,13 +211,13 @@ def verify_summary(report: VerifyReport) -> list[str]:
     the rest. Exact matches are counted, not listed.
     """
     lines = [
-        f"Verified {report.directory_count} brand directorie(s) in "
+        f"Verified {report.directory_count} brand director(ies) in "
         f"{report.exports_dir} against {report.label_count} live label(s).",
         f"  {len(report.rows_of('exact'))} exact match(es)",
         f"  {len(report.rows_of('normalized-only'))} name drift "
         "(normalized-only match(es))",
         f"  {len(report.rows_of('collision'))} collision row(s)",
-        f"  {len(report.rows_of('directory-no-label'))} directorie(s) "
+        f"  {len(report.rows_of('directory-no-label'))} director(ies) "
         "with no live label",
         f"  {len(report.rows_of('label-no-directory'))} live label(s) "
         "with no directory",

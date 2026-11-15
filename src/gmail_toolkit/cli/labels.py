@@ -680,5 +680,200 @@ def rename_folders(
         raise typer.Exit(code=1)
 
 
+@app.command("cleanup-senders")
+def cleanup_senders(
+    plan_output: Path | None = typer.Option(
+        None,
+        "--plan-output",
+        help=(
+            "Write the plan to this CSV (columns: op, label, target, "
+            "messages) so it can be reviewed before an apply."
+        ),
+    ),
+    details_path: Path | None = typer.Option(
+        None,
+        "--details",
+        help=(
+            "Joined label details JSON to take message counts from "
+            "(the file `labels details` writes). Defaults to "
+            "derived/labels/details/joined_label_details.json when it "
+            "exists, falling back to "
+            "exports/labels/details/joined_label_details.json; "
+            "otherwise the counts are fetched live for every label."
+        ),
+    ),
+    apply: bool = typer.Option(
+        False,
+        "--apply",
+        help=(
+            "Execute the plan: move each nested oddball's messages to "
+            "its parent label and delete the oddball, and rename each "
+            "top-level oddball to its display name. Without it, only "
+            "the plan is printed (and written, with --plan-output) "
+            "and nothing changes."
+        ),
+    ),
+) -> None:
+    """Clean up the sender-string labels to the brand structure.
+
+    Detects the live labels whose name is a sender's full From
+    header — a quoted display name followed by an angle-bracketed
+    address, e.g. `"Sweet, Becky" <BSweet@novec.com>` or
+    `Games/"Blizzard Entertainment, Inc" <noreply@em.blizzard.com>`.
+    Unquoted sender labels (`Mary <mary@example.com>`) are a
+    different population and are left alone. A nested oddball's
+    messages move onto its parent label with `batchModify`, then
+    the oddball is deleted — but only when the parent exists as a
+    live label; a missing parent is skipped, never created. A
+    top-level oddball is renamed to its display name with
+    `labels.patch`; a target that already exists as a different
+    label is skipped. It defaults to the plan (printed, and
+    written to CSV with `--plan-output`); only `--apply` executes
+    it. An apply re-lists the live labels and acts only on
+    oddballs still present with the same target, re-checks a moved
+    label is empty before deleting it, and re-checks a rename
+    target is still free before patching, so a stale plan cannot
+    act wrongly. A per-label failure is skipped with a note and
+    the run continues; the exit code is non-zero when anything
+    was skipped or failed at apply time.
+    """
+    from ..labels_cleanup_senders import (
+        apply_cleanup_senders_plan,
+        build_cleanup_senders_plan,
+        cleanup_senders_plan_summary,
+        write_cleanup_senders_plan_csv,
+    )
+
+    service = get_gmail_service()
+    try:
+        plan = build_cleanup_senders_plan(service, details_path=details_path)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    if plan_output is not None:
+        written = write_cleanup_senders_plan_csv(plan, plan_output)
+        typer.echo(f"Plan written to {written}")
+    for line in cleanup_senders_plan_summary(plan):
+        typer.echo(line)
+    if not plan.ops and not plan.skipped:
+        return
+    if not apply:
+        typer.echo("\nPlan only — re-run with --apply to execute it.")
+        return
+    typer.echo("\nApplying the plan...")
+    result = apply_cleanup_senders_plan(service, plan, details_path=details_path)
+    typer.echo(
+        f"\n{result.moved:,} message(s) moved, {result.renamed} label(s) "
+        f"renamed, {result.deleted} label(s) deleted."
+    )
+    if result.skipped:
+        typer.echo(f"{len(result.skipped)} skipped:")
+        for note in result.skipped[:20]:
+            typer.echo(f"  {note}")
+        if len(result.skipped) > 20:
+            typer.echo(f"  ... and {len(result.skipped) - 20} more")
+    if result.failed:
+        typer.echo(f"{len(result.failed)} failed:")
+        for note in result.failed[:20]:
+            typer.echo(f"  {note}")
+        if len(result.failed) > 20:
+            typer.echo(f"  ... and {len(result.failed) - 20} more")
+    if result.skipped or result.failed:
+        raise typer.Exit(code=1)
+
+
+@app.command("rederive-brands")
+def rederive_brands(
+    exports_dir: Path = typer.Option(
+        Path("exports"),
+        "--exports-dir",
+        help="Directory holding the imported reports (one folder per brand).",
+    ),
+    plan_output: Path | None = typer.Option(
+        None,
+        "--plan-output",
+        help=(
+            "Write the plan to this CSV (columns: folder, old_brand, "
+            "new_brand, reports) so it can be reviewed before an "
+            "apply."
+        ),
+    ),
+    apply: bool = typer.Option(
+        False,
+        "--apply",
+        help=(
+            "Execute the plan: rewrite the Brand line in each "
+            "mismatched report's frontmatter to its folder's name. "
+            "Without it, only the plan is printed (and written, with "
+            "--plan-output) and nothing changes."
+        ),
+    ),
+) -> None:
+    """Re-derive the frontmatter Brand in reports from the folder name.
+
+    `labels rename-folders` renamed the brand folders to their live
+    spellings, but the reports inside still carry the old spelling
+    in their frontmatter `Brand:` field, so the viewer shows both
+    spellings as separate brands. This rewrites only that line in
+    each mismatched report, preserving everything else byte-for-byte.
+    It is not `labels repair` (mangled Labels blocks only) and not
+    the index-level `_rederive_brands` (index rows only) — this one
+    fixes the files. It defaults to the plan, grouped by folder
+    (printed, and written to CSV with `--plan-output`); only
+    `--apply` executes it. The plan lists every Brand/folder
+    mismatch it finds, not just the renamed folders, so review it
+    before applying. A per-file failure is skipped with a note and
+    the run continues; the exit code is non-zero when anything
+    failed. No Gmail calls — local only. Run
+    `gmail-toolkit index update` afterwards: the index stores brand
+    from frontmatter.
+    """
+    from ..labels_rederive_brands import (
+        apply_rederive_plan,
+        build_rederive_plan,
+        rederive_plan_summary,
+        write_rederive_plan_csv,
+    )
+
+    try:
+        plan = build_rederive_plan(exports_dir)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    if plan_output is not None:
+        written = write_rederive_plan_csv(plan, plan_output)
+        typer.echo(f"Plan written to {written}")
+    for line in rederive_plan_summary(plan):
+        typer.echo(line)
+    if not plan.folders:
+        return
+    if not apply:
+        typer.echo("\nPlan only — re-run with --apply to execute it.")
+        return
+    typer.echo("\nApplying the plan...")
+    result = apply_rederive_plan(plan)
+    typer.echo(
+        f"\n{result.changed} report(s) rewritten, "
+        f"{len(result.skipped)} skipped, {len(result.failed)} failed."
+    )
+    if result.skipped:
+        typer.echo(f"{len(result.skipped)} skipped:")
+        for note in result.skipped[:20]:
+            typer.echo(f"  {note}")
+        if len(result.skipped) > 20:
+            typer.echo(f"  ... and {len(result.skipped) - 20} more")
+    if result.failed:
+        typer.echo(f"{len(result.failed)} failed:")
+        for note in result.failed[:20]:
+            typer.echo(f"  {note}")
+        if len(result.failed) > 20:
+            typer.echo(f"  ... and {len(result.failed) - 20} more")
+    if result.changed:
+        typer.echo(
+            "Run `gmail-toolkit index update` to load the corrected "
+            "brands into the search index."
+        )
+    if result.failed:
+        raise typer.Exit(code=1)
+
+
 if __name__ == "__main__":
     app()

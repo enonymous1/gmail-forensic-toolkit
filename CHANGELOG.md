@@ -1,5 +1,71 @@
 # Changelog
 
+## 2.64.0 — 2026-11-15
+
+- **Sender-string label cleanup (`labels cleanup-senders`).** The live
+  account still carries 40 labels whose name is a sender's full From
+  header — a quoted display name followed by an angle-bracketed
+  address, e.g. `"Sweet, Becky" <BSweet@novec.com>` or
+  `Games/"Blizzard Entertainment, Inc" <noreply@em.blizzard.com>`.
+  Detection is the quoted form: the loose "contains `<...@...>`" rule
+  alone also matches 64 unquoted sender labels on the real account,
+  which are a different population and are left alone. A nested
+  oddball's messages move onto its parent label with `batchModify`
+  (1,000 per call), then the oddball is deleted — but only when the
+  parent exists as a live label; a missing parent is skipped, never
+  created. A top-level oddball is renamed to its display name with
+  `labels.patch` (`"Sweet, Becky" <BSweet@novec.com>` ->
+  `Sweet, Becky`); a target that already exists as a different label
+  (normalized) is skipped. Plan-first like `labels merge`: the plan
+  prints (moves, renames, skips, and a quota estimate — 1 list, 5
+  per messages.list page, 50 per batchModify, 5 per delete, 1 per
+  empty re-check, 5 per patch) with `--plan-output <file.csv>`
+  writing every row (op, label, target, messages); only `--apply`
+  executes it. Counts come from the joined details file when present
+  at its default path, else a live fetch, and an unknown count is
+  never treated as zero. An apply re-lists the live labels and acts
+  only on oddballs still present with the same target, re-checks a
+  moved label is empty (one `labels.get`) before deleting it — a
+  label that still holds messages after the move is NOT deleted —
+  and re-checks a rename target is still free before patching. A
+  per-label failure is skipped with a note and the run continues;
+  the exit code is non-zero when anything was skipped or failed.
+  Verified against the real label list: detection yields exactly the
+  40 oddballs (5 top-level renames with the expected counts, 35
+  nested). Note the nested 35 are all skipped at plan time on the
+  current live list: their parents (`Billing`, `Games`, …) were
+  deleted as empty labels by the merge, so the moves have no target
+  until the parents are recreated — a follow-up decision, not
+  something this command does on its own.
+- **Frontmatter Brand re-derive (`labels rederive-brands`).** The
+  2.63.0 folder rename left the reports inside the 55 renamed folders
+  still carrying the old spelling in their frontmatter `Brand:` field,
+  so the viewer shows both spellings as separate brands. This command
+  fixes the files: for each report under `--exports-dir`, the
+  frontmatter `Brand:` must equal its enclosing brand folder's name,
+  and where it differs only that line is rewritten, preserving
+  everything else byte-for-byte (it reuses the frontmatter
+  parse/write helpers `labels repair` uses — no second parser). It is
+  not `labels repair` (mangled Labels blocks only) and not the
+  index-level `_rederive_brands` (index rows only) — this one fixes
+  the files. Plan-first, grouped by folder (old brand -> folder
+  name, report count per folder), with `--plan-output <file.csv>`
+  writing every folder row (folder, old_brand, new_brand, reports);
+  only `--apply` executes it. The plan lists every Brand/folder
+  mismatch it finds, not just the 55 renamed folders, so review it
+  before applying. `Individual/<sender>/` reports already carry
+  Brand `Individual` and are no-ops; `.eml`/`.html`/`.json` siblings
+  are never touched. A per-file failure is recorded and the run
+  continues; the exit code is non-zero when anything failed. No Gmail
+  calls — local only. Run `gmail-toolkit index update` afterwards:
+  the index stores brand from frontmatter. Verified in scratch
+  against the 55 verify-plan rows: the plan targets exactly those
+  55 folders (110 reports with the old Brand), the apply rewrites
+  all 110, and a re-plan comes back clean.
+- **Typo fix (`labels verify`).** The summary printed "brand
+  directorie(s)" (and "directorie(s) with no live label"); both now
+  read "director(ies)", with a test asserting the corrected wording.
+
 ## 2.63.0 — 2026-11-14
 
 - **Folder rename (`labels rename-folders`).** `labels verify` found

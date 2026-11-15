@@ -555,6 +555,27 @@ def _replace_labels_block(frontmatter: str, labels: list[str]) -> str | None:
     return "\n".join([*lines[:start], *block.split("\n"), *lines[end:]])
 
 
+def _replace_brand_line(frontmatter: str, brand: str) -> str | None:
+    """Replace the ``Brand:`` line in *frontmatter* (no --- markers).
+
+    Returns the new frontmatter text, or None when there is no
+    ``Brand:`` key or its value is not a single inline line (a block
+    scalar's value lives on the following lines, so replacing just
+    the ``Brand:`` line would leave a stray continuation behind).
+    The replacement line is produced by ``yaml.safe_dump`` of a
+    single-key dict, so a brand that needs quoting is quoted
+    correctly. Everything else in the frontmatter is untouched.
+    """
+    lines = frontmatter.split("\n")
+    start = next((i for i, line in enumerate(lines) if line.startswith("Brand:")), None)
+    if start is None:
+        return None
+    if not lines[start][len("Brand:") :].strip():
+        return None
+    block = yaml.safe_dump({"Brand": brand}, sort_keys=False).rstrip("\n")
+    return "\n".join([*lines[:start], *block.split("\n"), *lines[start + 1 :]])
+
+
 def _restore_report(path: Path, original: str) -> None:
     """Best-effort restore after a failed repair write/verification."""
     with contextlib.suppress(OSError):

@@ -161,7 +161,9 @@ def test_cli_verify_prints_summary(
     result = runner.invoke(app, ["labels", "verify", "--exports-dir", str(exports)])
     assert result.exit_code == 0, _plain(result.output)
     output = _plain(result.output)
-    assert "7 brand directorie(s)" in output
+    assert "7 brand director(ies)" in output
+    assert "1 director(ies) with no live label" in output
+    assert "directorie(s)" not in output
     assert "6 live label(s)" in output
     assert "3 exact match(es)" in output
     assert "1 name drift" in output

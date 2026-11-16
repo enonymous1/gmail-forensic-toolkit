@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.65.1 — 2026-11-16
+
+- **Repo hygiene: `derived/` is now git-ignored.** The derived
+  aggregates root (`derived/labels/`, `derived/deals/`) is built from
+  real mailbox content, the same as `exports/`, but was missing from
+  `.gitignore`, so its files showed up as untracked in the working
+  copy. No code change.
+
 ## 2.65.0 — 2026-11-15
 
 - **Sender-string label cleanup, reworked (`labels cleanup-senders`).**

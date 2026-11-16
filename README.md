@@ -148,18 +148,21 @@ What it does, in one line each:
   touched are cleaned up by `labels cleanup-senders`: it detects
   the live labels whose name is a sender's full From header — a
   quoted display name followed by an angle-bracketed address, e.g.
-  `"Sweet, Becky" <BSweet@novec.com>` — and moves each nested
-  oddball's messages onto its parent label with `batchModify`, then
-  deletes the oddball, or renames each top-level oddball to its
-  display name with `labels.patch`. A nested oddball whose parent
-  does not exist live is skipped, never created; a rename target
-  that already exists as a different label is skipped. It defaults
-  to the plan (printed, with a quota estimate, and written to CSV
-  with `--plan-output`: op, label, target, messages); only
-  `--apply` executes it. An apply re-checks each oddball is still
-  present with the same target, re-checks a moved label is empty
-  before deleting it, and re-checks a rename target is still free
-  before patching.
+  `"Sweet, Becky" <BSweet@novec.com>` — and re-derives each message
+  under them to the brand its own sender derives, with the relabel's
+  `resolve_brand` path (the address in the label name is never
+  trusted). Each message moves onto its brand label with
+  `batchModify`; the label is created only when no normalized match
+  exists live, so a derived `Trendsource` lands on the existing
+  `TrendSource`, and the oddball is deleted once it is empty. The
+  deleted topic parents are never restored. It defaults to the plan
+  (printed, one row per oddball and brand, with a quota estimate,
+  and written to CSV with `--plan-output`: label, target_brand,
+  target_label, target_is_new, target_has_folder, messages); only
+  `--apply` executes it. `--brands` takes a brands JSON file the
+  way the relabel's does. An apply re-derives and acts only on
+  oddballs still present with the same derivation, and re-checks a
+  moved label is empty before deleting it.
   Re-filing the messages is
   `messages relabel`: it groups the deleted labels by sender
   address, lists each sender's messages (`from:{address}`) and

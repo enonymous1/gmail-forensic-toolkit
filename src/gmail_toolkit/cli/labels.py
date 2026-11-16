@@ -686,31 +686,31 @@ def cleanup_senders(
         None,
         "--plan-output",
         help=(
-            "Write the plan to this CSV (columns: op, label, target, "
-            "messages) so it can be reviewed before an apply."
+            "Write the plan to this CSV (columns: label, "
+            "target_brand, target_label, target_is_new, "
+            "target_has_folder, messages) so it can be reviewed "
+            "before an apply."
         ),
     ),
-    details_path: Path | None = typer.Option(
-        None,
-        "--details",
+    brands_path: Path | None = typer.Option(
+        None, "--brands", help="Brands JSON file (defaults to built-in brands)."
+    ),
+    exports_dir: Path = typer.Option(
+        Path("exports"),
+        "--exports-dir",
         help=(
-            "Joined label details JSON to take message counts from "
-            "(the file `labels details` writes). Defaults to "
-            "derived/labels/details/joined_label_details.json when it "
-            "exists, falling back to "
-            "exports/labels/details/joined_label_details.json; "
-            "otherwise the counts are fetched live for every label."
+            "Root directory for exports, used to check whether each "
+            "target brand has an export folder."
         ),
     ),
     apply: bool = typer.Option(
         False,
         "--apply",
         help=(
-            "Execute the plan: move each nested oddball's messages to "
-            "its parent label and delete the oddball, and rename each "
-            "top-level oddball to its display name. Without it, only "
-            "the plan is printed (and written, with --plan-output) "
-            "and nothing changes."
+            "Execute the plan: re-derive each oddball's messages to "
+            "their brand labels and delete the oddball. Without it, "
+            "only the plan is printed (and written, with "
+            "--plan-output) and nothing changes."
         ),
     ),
 ) -> None:
@@ -721,21 +721,22 @@ def cleanup_senders(
     address, e.g. `"Sweet, Becky" <BSweet@novec.com>` or
     `Games/"Blizzard Entertainment, Inc" <noreply@em.blizzard.com>`.
     Unquoted sender labels (`Mary <mary@example.com>`) are a
-    different population and are left alone. A nested oddball's
-    messages move onto its parent label with `batchModify`, then
-    the oddball is deleted — but only when the parent exists as a
-    live label; a missing parent is skipped, never created. A
-    top-level oddball is renamed to its display name with
-    `labels.patch`; a target that already exists as a different
-    label is skipped. It defaults to the plan (printed, and
+    different population and are left alone. For each oddball the
+    plan lists its messages, fetches each sender, and derives the
+    brand per message with the relabel's `resolve_brand` path —
+    the address embedded in the label name is never trusted. Each
+    message moves onto its brand label with `batchModify` (the
+    label is created only when no normalized match exists live,
+    so a derived `Trendsource` lands on the existing `TrendSource`
+    instead of re-splitting the pair), then the oddball is deleted
+    once it is empty. It defaults to the plan (printed, and
     written to CSV with `--plan-output`); only `--apply` executes
-    it. An apply re-lists the live labels and acts only on
-    oddballs still present with the same target, re-checks a moved
-    label is empty before deleting it, and re-checks a rename
-    target is still free before patching, so a stale plan cannot
-    act wrongly. A per-label failure is skipped with a note and
-    the run continues; the exit code is non-zero when anything
-    was skipped or failed at apply time.
+    it. An apply re-lists the live labels, re-derives, and acts
+    only on oddballs still present with the same derivation,
+    re-checking a moved label is empty before deleting it, so a
+    stale plan cannot act wrongly. A per-label failure is skipped
+    with a note and the run continues; the exit code is non-zero
+    when anything was skipped or failed at apply time.
     """
     from ..labels_cleanup_senders import (
         apply_cleanup_senders_plan,
@@ -746,7 +747,9 @@ def cleanup_senders(
 
     service = get_gmail_service()
     try:
-        plan = build_cleanup_senders_plan(service, details_path=details_path)
+        plan = build_cleanup_senders_plan(
+            service, brands_path=brands_path, exports_dir=exports_dir
+        )
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc
     if plan_output is not None:
@@ -754,16 +757,20 @@ def cleanup_senders(
         typer.echo(f"Plan written to {written}")
     for line in cleanup_senders_plan_summary(plan):
         typer.echo(line)
-    if not plan.ops and not plan.skipped:
+    if not plan.groups and not plan.empty_deletes and not plan.skipped:
         return
     if not apply:
         typer.echo("\nPlan only — re-run with --apply to execute it.")
         return
     typer.echo("\nApplying the plan...")
-    result = apply_cleanup_senders_plan(service, plan, details_path=details_path)
+    result = apply_cleanup_senders_plan(
+        service, plan, brands_path=brands_path, exports_dir=exports_dir
+    )
     typer.echo(
-        f"\n{result.moved:,} message(s) moved, {result.renamed} label(s) "
-        f"renamed, {result.deleted} label(s) deleted."
+        f"\n{result.moved:,} message(s) moved onto "
+        f"{plan.distinct_brands} brand label(s), "
+        f"{len(result.created)} new label(s) created, "
+        f"{result.deleted} label(s) deleted."
     )
     if result.skipped:
         typer.echo(f"{len(result.skipped)} skipped:")

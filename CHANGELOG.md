@@ -1,5 +1,56 @@
 # Changelog
 
+## 2.65.0 — 2026-11-15
+
+- **Sender-string label cleanup, reworked (`labels cleanup-senders`).**
+  This supersedes the 2.64.0 design before it ever ran live: the
+  parent-move and rename ops are dropped. Instead of restoring the
+  15 deleted parent topic labels, each message under a sender-string
+  label goes to the brand its own sender derives — the same
+  `branding.resolve_brand` path the relabel uses, including the
+  canonical pins — and the oddball label is then deleted. Parents
+  become irrelevant; the rename op becomes unnecessary. For each
+  oddball the plan lists its messages and fetches each sender with
+  a batch metadata fetch (the address embedded in the label name is
+  never trusted — a label can hold messages from other senders),
+  deriving the brand per message. Each message moves onto its brand
+  label with `batchModify` (1,000 per call); the brand label is
+  created only when no normalized match exists live, so a derived
+  `Trendsource` lands on the existing `TrendSource` instead of
+  re-splitting a merged pair, and a brand that normalized-matches a
+  system label is skipped, never filed under it. Detection is
+  unchanged (the quoted-display rule, exactly the 40); the 64
+  unquoted sender labels stay out of scope — taking them too is a
+  designed extension point (a broader detection rule), not this
+  command. Plan-first like `labels merge`: the plan prints one row
+  per (oddball, target brand), so a split across brands is visible
+  before anything moves, with a quota estimate (1 list, 5 per
+  messages.list page, 5 per metadata fetch, 50 per batchModify, 5
+  per create/delete, 1 per empty re-check) and `--plan-output
+  <file.csv>` writing every row (label, target_brand, target_label,
+  target_is_new, target_has_folder, messages); only `--apply`
+  executes it. `--brands` takes a brands JSON file the way the
+  relabel's does (built-in defaults when omitted or missing);
+  `--exports-dir` is where `target_has_folder` is checked. The
+  `--details` option is gone: counts are exact from the live
+  listing, so no details file is involved. An apply re-lists the
+  live labels, re-derives, and acts only on oddballs still present
+  with the same derivation (the same (oddball, brand) groups over
+  the same message sets), creates each brand label at most once per
+  run, and re-checks a moved label is empty (one `labels.get`)
+  before deleting it — a label that still holds messages after the
+  move is NOT deleted. A per-label failure is skipped with a note
+  and the run continues; the exit code is non-zero when anything
+  was skipped or failed. Verified against the real label list:
+  detection yields exactly the 40 oddballs, and the derivation
+  prediction reproduces the expected shape — 31 distinct brands, 9
+  labels to create, 189 messages, 3 to Individual, the 44-message
+  Blizzard oddball onto the existing Blizzard label. Only 4 of the
+  31 target brands have an export folder (Individual, Fullsail,
+  Virginia, TrendSource) — the rest stay label-no-directory, which
+  is the archive-coverage question, unchanged by this cleanup.
+  `labels rederive-brands` is unchanged in this release.
+
 ## 2.64.0 — 2026-11-15
 
 - **Sender-string label cleanup (`labels cleanup-senders`).** The live

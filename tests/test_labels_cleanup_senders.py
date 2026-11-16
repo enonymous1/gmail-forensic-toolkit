@@ -1,9 +1,8 @@
-"""Labels cleanup-senders tests: detection, plan, and apply."""
+"""Labels cleanup-senders tests: detection, re-derivation, plan, apply."""
 
 from __future__ import annotations
 
 import csv
-import json
 import re
 from pathlib import Path
 
@@ -12,7 +11,7 @@ from typer.testing import CliRunner
 
 import gmail_toolkit.labels_cleanup_senders as cleanup_senders
 from gmail_toolkit.cli.main import app
-from tests.conftest import FakeService
+from tests.conftest import FakeService, make_payload
 
 runner = CliRunner()
 
@@ -24,60 +23,78 @@ def _plain(text: str) -> str:
     return _ANSI_RE.sub("", text)
 
 
-# Fictional oddballs: a nested one under an existing parent
-# (Billing), a top-level one to rename, a top-level one whose
-# display-name target already exists (collision), a nested one
-# whose parent does not exist, and an unquoted sender label —
-# which is NOT an oddball here. Plus plain labels and INBOX.
+# Fictional oddballs and their messages. The senders are invented;
+# the derivation rules are the real ones (domain -> title-cased
+# first label, generic domains -> Individual, canonical pins).
 _LABELS = [
-    {"id": "L-billing", "name": "Billing", "type": "user"},
+    {"id": "L-blizzard", "name": "Blizzard", "type": "user"},
+    {"id": "L-trendsource", "name": "TrendSource", "type": "user"},
+    {"id": "L-acme", "name": "Acme", "type": "user"},
+    {"id": "L-individual", "name": "Individual", "type": "user"},
     {
-        "id": "L-nest",
-        "name": 'Billing/"Acme Corp" <mail@acme.example>',
+        "id": "L-blizz",
+        "name": 'Games/"Blizzard Entertainment, Inc" <noreply@em.blizzard.com>',
         "type": "user",
     },
     {
-        "id": "L-top",
-        "name": '"Sweet, Becky" <bsweet@example.com>',
-        "type": "user",
-    },
-    {"id": "L-acme", "name": "Acme Corp", "type": "user"},
-    {
-        "id": "L-clash",
-        "name": '"Acme Corp" <other@example.com>',
+        "id": "L-split",
+        "name": '"Mixed Sender" <mixed@example.com>',
         "type": "user",
     },
     {
-        "id": "L-orphan",
-        "name": 'Missing/"Orphan Sender" <orphan@example.com>',
+        "id": "L-trend",
+        "name": (
+            'Gig-Work/"brandon.diaz@trendsource.com" <brandon.diaz@trendsource.com>'
+        ),
+        "type": "user",
+    },
+    {
+        "id": "L-new",
+        "name": '"New Brand" <hello@newbrand.example>',
+        "type": "user",
+    },
+    {
+        "id": "L-new2",
+        "name": '"Other New" <hi@newbrand.example>',
+        "type": "user",
+    },
+    {
+        "id": "L-empty",
+        "name": '"Empty Sender" <empty@example.com>',
+        "type": "user",
+    },
+    {
+        "id": "L-trashy",
+        "name": '"Trashy" <x@trash.example>',
         "type": "user",
     },
     {"id": "L-unquoted", "name": "Mary <mary@example.com>", "type": "user"},
     {"id": "L-plain", "name": "Plain Label", "type": "user"},
     {"id": "INBOX", "name": "INBOX", "type": "system"},
+    {"id": "TRASH", "name": "TRASH", "type": "system"},
 ]
 
-_DETAILS = {
-    "L-nest": {"id": "L-nest", "messagesTotal": 3},
-    "L-top": {"id": "L-top", "messagesTotal": 1},
-    "L-clash": {"id": "L-clash", "messagesTotal": 2},
-    "L-orphan": {"id": "L-orphan", "messagesTotal": 4},
-    "L-unquoted": {"id": "L-unquoted", "messagesTotal": 9},
+# message id -> sender. m3/m4 split one oddball across two brands.
+_SENDERS = {
+    "m1": "Blizzard Entertainment <noreply@em.blizzard.com>",
+    "m2": "Blizzard Support <support@blizzard.com>",
+    "m3": "Acme Corp <mail@acme.example>",
+    "m4": "A Person <someone@gmail.com>",
+    "m5": "brandon.diaz@trendsource.com",
+    "m6": "New Brand <hello@newbrand.example>",
+    "m7": "Other New <hi@newbrand.example>",
+    "m8": "Trashy <x@trash.example>",
 }
 
-
-def _details_file(tmp_path: Path) -> Path:
-    path = tmp_path / "joined_label_details.json"
-    path.write_text(
-        json.dumps(
-            [
-                {"id": label_id, "messagesTotal": detail["messagesTotal"]}
-                for label_id, detail in _DETAILS.items()
-            ]
-        ),
-        encoding="utf-8",
-    )
-    return path
+_PAGES_BY_LABEL = {
+    ("L-blizz",): {None: {"messages": [{"id": "m1"}, {"id": "m2"}]}},
+    ("L-split",): {None: {"messages": [{"id": "m3"}, {"id": "m4"}]}},
+    ("L-trend",): {None: {"messages": [{"id": "m5"}]}},
+    ("L-new",): {None: {"messages": [{"id": "m6"}]}},
+    ("L-new2",): {None: {"messages": [{"id": "m7"}]}},
+    ("L-empty",): {None: {"messages": []}},
+    ("L-trashy",): {None: {"messages": [{"id": "m8"}]}},
+}
 
 
 def _service(
@@ -85,52 +102,77 @@ def _service(
     labels: list[dict] | None = None,
     label_details: dict | None = None,
     pages_by_label_ids: dict | None = None,
+    messages: dict | None = None,
+    get_errors: dict | None = None,
 ) -> FakeService:
     # The service's label details simulate the post-move state: a
-    # labels.get on the nested oddball after its messages moved
-    # reads empty (messagesTotal 0), so the delete proceeds. The
-    # plan's counts come from the details FILE (3), not from get.
+    # labels.get on an oddball after its messages moved reads empty
+    # (messagesTotal 0), so the delete proceeds.
     if label_details is None:
         label_details = {
-            label_id: dict(detail, messagesTotal=0) if label_id == "L-nest" else detail
-            for label_id, detail in _DETAILS.items()
+            label["id"]: {"id": label["id"], "messagesTotal": 0} for label in _LABELS
+        }
+    if messages is None:
+        messages = {
+            mid: make_payload(message_id=mid, sender=sender)
+            for mid, sender in _SENDERS.items()
         }
     return FakeService(
-        # Deep-copy the label dicts: FakeLabels.patch renames them
-        # in place, and sharing _LABELS across tests would let one
-        # test's apply rewrite the fixture for the next test.
+        # Deep-copy the label dicts: an apply that creates labels
+        # appends to the list, and sharing _LABELS across tests
+        # would let one test's apply leak into the next test.
         labels=[dict(item) for item in (labels if labels is not None else _LABELS)],
         label_details=label_details,
-        pages_by_label_ids=pages_by_label_ids
-        or {
-            ("L-nest",): {
-                None: {"messages": [{"id": "m1"}, {"id": "m2"}, {"id": "m3"}]}
-            },
-        },
+        messages=messages,
+        pages_by_label_ids=pages_by_label_ids or _PAGES_BY_LABEL,
+        get_errors=get_errors,
     )
 
 
-def test_detection_yields_nested_and_top_level_only(tmp_path: Path) -> None:
-    plan = cleanup_senders.build_cleanup_senders_plan(
-        _service(), details_path=_details_file(tmp_path)
+def _exports(tmp_path: Path) -> Path:
+    """An exports dir with folders for Blizzard and Individual only."""
+    root = tmp_path / "exports"
+    (root / "Blizzard").mkdir(parents=True, exist_ok=True)
+    (root / "Individual").mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _plan(
+    tmp_path: Path, service: FakeService | None = None
+) -> cleanup_senders.CleanupSendersPlan:
+    return cleanup_senders.build_cleanup_senders_plan(
+        service or _service(), exports_dir=_exports(tmp_path)
     )
-    assert [(op.op, op.label, op.target, op.messages) for op in plan.ops] == [
+
+
+def test_detection_yields_quoted_oddballs_only(tmp_path: Path) -> None:
+    plan = _plan(tmp_path)
+    # Groups sort by (label, brand): '"' (0x22) sorts before 'G',
+    # so the top-level oddballs come before the nested ones.
+    assert [(g.label, g.target_brand, g.target_label) for g in plan.groups] == [
+        ('"Mixed Sender" <mixed@example.com>', "Acme", "Acme"),
+        ('"Mixed Sender" <mixed@example.com>', "Individual", "Individual"),
+        ('"New Brand" <hello@newbrand.example>', "Newbrand", "Newbrand"),
+        ('"Other New" <hi@newbrand.example>', "Newbrand", "Newbrand"),
         (
-            "move",
-            'Billing/"Acme Corp" <mail@acme.example>',
-            "Billing",
-            3,
+            'Games/"Blizzard Entertainment, Inc" <noreply@em.blizzard.com>',
+            "Blizzard",
+            "Blizzard",
         ),
-        ("rename", '"Sweet, Becky" <bsweet@example.com>', "Sweet, Becky", 1),
+        (
+            'Gig-Work/"brandon.diaz@trendsource.com" <brandon.diaz@trendsource.com>',
+            "Trendsource",
+            "TrendSource",
+        ),
     ]
-    # The collision, the missing parent, and the unquoted sender are
-    # all out of the plan — the first two named in skipped.
-    assert len(plan.skipped) == 2
-    assert any(
-        "Acme Corp" in note and "already exists" in note for note in plan.skipped
-    )
-    assert any("Missing" in note and "does not exist" in note for note in plan.skipped)
-    assert plan.counts_source.startswith("details file")
+    # The empty oddball is a pure delete; the system-collision
+    # group is skipped; the unquoted sender is not an oddball.
+    assert plan.empty_deletes == ['"Empty Sender" <empty@example.com>']
+    assert len(plan.skipped) == 1
+    assert "Trash" in plan.skipped[0] and "system label" in plan.skipped[0]
+    assert plan.messages_total == 7
+    assert plan.distinct_brands == 5
+    assert plan.new_labels == ["Newbrand"]
 
 
 def test_is_sender_label_requires_quoted_display() -> None:
@@ -142,90 +184,88 @@ def test_is_sender_label_requires_quoted_display() -> None:
     assert not cleanup_senders.is_sender_label("Games/~Steam~")
 
 
-def test_display_name_strips_quotes_and_address() -> None:
-    assert (
-        cleanup_senders.display_name('"Sweet, Becky" <bsweet@example.com>')
-        == "Sweet, Becky"
-    )
-    assert (
-        cleanup_senders.display_name(
-            '"studentsupport@fullsail.com" <studentsupport@fullsail.com>'
-        )
-        == "studentsupport@fullsail.com"
-    )
-    assert cleanup_senders.display_name('"" <a@example.com>') is None
-
-
-def test_unknown_count_is_never_zero(tmp_path: Path) -> None:
-    # Drop the nested oddball from the details file: no count must
-    # mean "skipped", never "empty, safe to delete".
-    path = tmp_path / "joined_label_details.json"
-    path.write_text(
-        json.dumps(
-            [
-                {"id": label_id, "messagesTotal": detail["messagesTotal"]}
-                for label_id, detail in _DETAILS.items()
-                if label_id != "L-nest"
-            ]
-        ),
-        encoding="utf-8",
-    )
-    plan = cleanup_senders.build_cleanup_senders_plan(_service(), details_path=path)
-    assert [op.label for op in plan.ops] == ['"Sweet, Becky" <bsweet@example.com>']
-    assert any("no message count" in note for note in plan.skipped)
+def test_trendsource_lands_on_existing_label_without_create(
+    tmp_path: Path,
+) -> None:
+    plan = _plan(tmp_path)
+    trend = [g for g in plan.groups if g.target_brand == "Trendsource"][0]
+    assert trend.target_label == "TrendSource"
+    assert trend.target_label_id == "L-trendsource"
+    assert trend.target_is_new is False
+    assert trend.messages == ("m5",)
 
 
 def test_plan_csv_columns_and_contents(tmp_path: Path) -> None:
-    plan = cleanup_senders.build_cleanup_senders_plan(
-        _service(), details_path=_details_file(tmp_path)
-    )
+    plan = _plan(tmp_path)
     out = tmp_path / "plan.csv"
     cleanup_senders.write_cleanup_senders_plan_csv(plan, out)
     with out.open(newline="", encoding="utf-8") as handle:
         rows = list(csv.DictReader(handle))
-    assert [set(row) for row in rows] == [{"op", "label", "target", "messages"}] * len(
-        rows
-    )
-    assert rows == [
+    assert [set(row) for row in rows] == [
         {
-            "op": "move",
-            "label": 'Billing/"Acme Corp" <mail@acme.example>',
-            "target": "Billing",
-            "messages": "3",
-        },
-        {
-            "op": "rename",
-            "label": '"Sweet, Becky" <bsweet@example.com>',
-            "target": "Sweet, Becky",
-            "messages": "1",
-        },
+            "label",
+            "target_brand",
+            "target_label",
+            "target_is_new",
+            "target_has_folder",
+            "messages",
+        }
+    ] * len(rows)
+    by_key = {(row["label"], row["target_brand"]): row for row in rows}
+    blizzard = by_key[
+        (
+            'Games/"Blizzard Entertainment, Inc" <noreply@em.blizzard.com>',
+            "Blizzard",
+        )
     ]
+    assert blizzard == {
+        "label": 'Games/"Blizzard Entertainment, Inc" <noreply@em.blizzard.com>',
+        "target_brand": "Blizzard",
+        "target_label": "Blizzard",
+        "target_is_new": "false",
+        "target_has_folder": "true",
+        "messages": "2",
+    }
+    # The split oddball has one row per brand; the new brand has
+    # no folder and is marked new.
+    newbrand = by_key[('"New Brand" <hello@newbrand.example>', "Newbrand")]
+    assert newbrand["target_is_new"] == "true"
+    assert newbrand["target_has_folder"] == "false"
+    assert newbrand["messages"] == "1"
 
 
 def test_quota_estimate() -> None:
     plan = cleanup_senders.CleanupSendersPlan(
-        ops=[
-            cleanup_senders.CleanupSenderOp(
-                op="move",
+        groups=[
+            cleanup_senders.CleanupSenderGroup(
                 label='Billing/"Acme Corp" <mail@acme.example>',
-                target="Billing",
-                messages=1500,
                 label_id="L-nest",
+                target_brand="Acme",
+                target_label="Acme",
+                target_label_id="L-acme",
+                target_is_new=False,
+                target_has_folder=True,
+                messages=tuple(f"m{i}" for i in range(1500)),
             ),
-            cleanup_senders.CleanupSenderOp(
-                op="rename",
-                label='"Sweet, Becky" <bsweet@example.com>',
-                target="Sweet, Becky",
-                messages=1,
-                label_id="L-top",
+            cleanup_senders.CleanupSenderGroup(
+                label='"New Brand" <hello@newbrand.example>',
+                label_id="L-new",
+                target_brand="Newbrand",
+                target_label="Newbrand",
+                target_label_id=None,
+                target_is_new=True,
+                target_has_folder=False,
+                messages=("m1500",),
             ),
-        ]
+        ],
+        empty_deletes=[],
     )
-    # 1 list + 3 list pages (1500/500) * 5 + 2 batchModify * 50
-    # + 1 delete * 5 + 1 empty re-check + 1 patch * 5 = 127.
-    assert plan.estimated_apply_units == 127
+    # 1 re-list + 4 list pages (3 for 1500/500, 1 for 1/500) * 5
+    # + 1501 metadata fetches * 5 + 3 batchModify * 50 + 1 create
+    # * 5 + 2 deletes * 5 + 2 empty re-checks = 7693.
+    assert plan.estimated_apply_units == 7693
     lines = cleanup_senders.cleanup_senders_plan_summary(plan)
-    assert any("estimated apply cost: 127 quota units" in line for line in lines)
+    assert any("estimated apply cost: 7,693 quota units" in line for line in lines)
 
 
 def test_cli_plan_only_makes_no_calls(
@@ -233,116 +273,164 @@ def test_cli_plan_only_makes_no_calls(
 ) -> None:
     service = _service()
     monkeypatch.setattr("gmail_toolkit.cli.labels.get_gmail_service", lambda: service)
-    details = _details_file(tmp_path)
+    exports = _exports(tmp_path)
     result = runner.invoke(
         app,
-        ["labels", "cleanup-senders", "--details", str(details)],
+        ["labels", "cleanup-senders", "--exports-dir", str(exports)],
     )
     assert result.exit_code == 0, _plain(result.output)
     output = _plain(result.output)
-    assert "1 move(s)" in output
-    assert "1 rename(s)" in output
-    assert 'Billing/"Acme Corp" <mail@acme.example> -> Billing' in output
-    assert '"Sweet, Becky" <bsweet@example.com> -> Sweet, Becky' in output
+    assert "6 group(s) across 5 oddball(s)" in output
+    assert "5 brand(s), 1 new label(s) to create" in output
+    assert "7 message(s) to move" in output
+    assert "-> Blizzard (brand Blizzard)" in output
+    assert "-> TrendSource (brand Trendsource)" in output
+    assert "-> Newbrand (brand Newbrand) [new label], no folder" in output
+    assert "1 empty oddball(s) to delete" in output
     assert "quota units" in output
     assert "Plan only — re-run with --apply to execute it." in output
     assert service.messages_api.batch_modify_calls == []
+    assert service.labels_api.created == []
     assert service.labels_api.deleted == []
-    assert service.labels_api.patched == []
 
 
-def test_cli_apply_moves_then_deletes_and_renames(
+def test_cli_apply_moves_creates_once_and_deletes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     service = _service()
     monkeypatch.setattr("gmail_toolkit.cli.labels.get_gmail_service", lambda: service)
-    details = _details_file(tmp_path)
+    exports = _exports(tmp_path)
     result = runner.invoke(
         app,
-        ["labels", "cleanup-senders", "--details", str(details), "--apply"],
+        ["labels", "cleanup-senders", "--exports-dir", str(exports), "--apply"],
     )
     assert result.exit_code == 0, _plain(result.output)
     output = _plain(result.output)
-    assert "3 message(s) moved, 1 label(s) renamed, 1 label(s) deleted." in output
-    assert service.messages_api.batch_modify_calls == [
-        {
-            "userId": "me",
-            "body": {
-                "ids": ["m1", "m2", "m3"],
-                "addLabelIds": ["L-billing"],
-                "removeLabelIds": ["L-nest"],
-            },
-        }
+    assert "7 message(s) moved onto 5 brand label(s)" in output
+    assert "1 new label(s) created" in output
+    assert "6 label(s) deleted." in output
+    # Newbrand was created once, although two oddballs derive it.
+    assert [c["name"] for c in service.labels_api.created] == ["Newbrand"]
+    assert sorted(service.labels_api.deleted) == [
+        "L-blizz",
+        "L-empty",
+        "L-new",
+        "L-new2",
+        "L-split",
+        "L-trend",
     ]
-    assert service.labels_api.deleted == ["L-nest"]
-    assert service.labels_api.patched == [{"id": "L-top", "name": "Sweet, Becky"}]
-    # Plan-time skips are reviewed in the plan, not apply failures.
-    assert "2 skipped:" in output
+    # The Blizzard move adds the existing Blizzard label and
+    # removes the oddball; the TrendSource move lands on the
+    # existing TrendSource label (no second Trendsource label).
+    by_ids = {
+        tuple(call["body"]["ids"]): call["body"]
+        for call in service.messages_api.batch_modify_calls
+    }
+    assert by_ids[("m1", "m2")] == {
+        "ids": ["m1", "m2"],
+        "addLabelIds": ["L-blizzard"],
+        "removeLabelIds": ["L-blizz"],
+    }
+    assert by_ids[("m5",)] == {
+        "ids": ["m5"],
+        "addLabelIds": ["L-trendsource"],
+        "removeLabelIds": ["L-trend"],
+    }
+    # The split oddball moved each message to its own brand.
+    assert by_ids[("m3",)]["addLabelIds"] == ["L-acme"]
+    assert by_ids[("m4",)]["addLabelIds"] == ["L-individual"]
+    # The system-collision skip was reviewed in the plan, not an
+    # apply failure — the run exits 0 with 1 plan skip noted.
+    assert "1 skipped:" in output
 
 
 def test_apply_skips_vanished_oddball(tmp_path: Path) -> None:
-    plan = cleanup_senders.build_cleanup_senders_plan(
-        _service(), details_path=_details_file(tmp_path)
-    )
-    # The apply-time service no longer carries the nested oddball:
-    # it vanished since the plan, so its move is skipped, not acted on.
-    gone = [label for label in _LABELS if label["id"] != "L-nest"]
+    plan = _plan(tmp_path)
+    # The apply-time service no longer carries the Blizzard
+    # oddball: it vanished since the plan, so its move is skipped.
+    gone = [label for label in _LABELS if label["id"] != "L-blizz"]
     service = _service(labels=gone)
     result = cleanup_senders.apply_cleanup_senders_plan(
-        service, plan, details_path=_details_file(tmp_path)
+        service, plan, exports_dir=_exports(tmp_path)
     )
-    assert result.renamed == 1
-    assert result.deleted == 0
-    assert result.moved == 0
+    assert result.moved == 5
+    assert result.deleted == 5
     assert len(result.skipped) == 1
-    assert "no longer a sender label" in result.skipped[0]
-    assert service.labels_api.deleted == []
+    assert "no longer has the planned derivation" in result.skipped[0]
+    assert "L-blizz" not in service.labels_api.deleted
+
+
+def test_apply_skips_oddball_whose_derivation_changed(tmp_path: Path) -> None:
+    plan = _plan(tmp_path)
+    # At apply time the split oddball gained a message from a
+    # different sender: the derivation changed, so it is skipped.
+    messages = {
+        mid: make_payload(message_id=mid, sender=sender)
+        for mid, sender in _SENDERS.items()
+    }
+    messages["m9"] = make_payload(
+        message_id="m9", sender="Someone Else <else@other.example>"
+    )
+    pages = dict(_PAGES_BY_LABEL)
+    pages[("L-split",)] = {
+        None: {"messages": [{"id": "m3"}, {"id": "m4"}, {"id": "m9"}]}
+    }
+    service = _service(pages_by_label_ids=pages, messages=messages)
+    result = cleanup_senders.apply_cleanup_senders_plan(
+        service, plan, exports_dir=_exports(tmp_path)
+    )
+    assert result.moved == 5
+    assert len(result.skipped) == 1
+    assert "no longer has the planned derivation" in result.skipped[0]
+    assert "L-split" not in service.labels_api.deleted
 
 
 def test_apply_does_not_delete_non_empty_label_after_move(
     tmp_path: Path,
 ) -> None:
-    plan = cleanup_senders.build_cleanup_senders_plan(
-        _service(), details_path=_details_file(tmp_path)
-    )
+    plan = _plan(tmp_path)
     # The move runs, but the empty re-check still sees messages:
     # the label must NOT be deleted.
-    details = dict(_DETAILS)
-    details["L-nest"] = {
-        "id": "L-nest",
-        "name": 'Billing/"Acme Corp" <mail@acme.example>',
-        "type": "user",
-        "messagesTotal": 2,
+    details = {
+        label["id"]: {"id": label["id"], "messagesTotal": 0} for label in _LABELS
     }
+    details["L-blizz"] = {"id": "L-blizz", "messagesTotal": 2}
     service = _service(label_details=details)
     result = cleanup_senders.apply_cleanup_senders_plan(
-        service, plan, details_path=_details_file(tmp_path)
+        service, plan, exports_dir=_exports(tmp_path)
     )
     assert service.messages_api.batch_modify_calls != []
-    assert service.labels_api.deleted == []
-    assert result.deleted == 0
+    assert "L-blizz" not in service.labels_api.deleted
+    assert result.deleted == 5
     assert len(result.skipped) == 1
     assert "still holds 2 message(s)" in result.skipped[0]
     assert "NOT deleted" in result.skipped[0]
 
 
-def test_apply_rechecks_rename_target_still_free(tmp_path: Path) -> None:
+def test_plan_skips_oddball_when_fetch_fails(tmp_path: Path) -> None:
+    from googleapiclient.errors import HttpError
+
+    def _http_error(status: int) -> HttpError:
+        class _Resp:
+            def __init__(self, status: int) -> None:
+                self.status = status
+                self.reason = "error"
+
+        return HttpError(_Resp(status), b"{}")
+
+    # The batch metadata fetch for the split oddball's messages
+    # fails with a 404: that oddball is skipped at plan time, the
+    # rest of the plan still builds.
+    service = _service(get_errors={"m3": _http_error(404), "m4": _http_error(404)})
     plan = cleanup_senders.build_cleanup_senders_plan(
-        _service(), details_path=_details_file(tmp_path)
+        service, exports_dir=_exports(tmp_path)
     )
-    # At apply time a different label now owns the rename target.
-    taken = [
-        dict(label, name="Sweet, Becky") if label["id"] == "L-plain" else label
-        for label in _LABELS
+    assert [g.label for g in plan.groups] == [
+        '"New Brand" <hello@newbrand.example>',
+        '"Other New" <hi@newbrand.example>',
+        'Games/"Blizzard Entertainment, Inc" <noreply@em.blizzard.com>',
+        'Gig-Work/"brandon.diaz@trendsource.com" <brandon.diaz@trendsource.com>',
     ]
-    service = _service(labels=taken)
-    result = cleanup_senders.apply_cleanup_senders_plan(
-        service, plan, details_path=_details_file(tmp_path)
-    )
-    assert result.renamed == 0
-    assert service.labels_api.patched == []
-    # The fresh plan rebuilt at apply time already drops the rename
-    # (its target is taken), so the re-check skips it as no longer
-    # planned — the rename never reaches the patch call.
-    assert len(result.skipped) == 1
-    assert "no longer a sender label" in result.skipped[0]
+    assert len(plan.skipped) == 2  # the fetch failure + the Trash collision
+    assert any("404" in note for note in plan.skipped)
+    assert plan.messages_total == 5

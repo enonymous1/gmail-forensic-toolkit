@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.65.2 — 2026-11-16
+
+- **Repo hygiene: plan CSVs live in `plans/` (git-ignored).** The
+  five plan outputs (`verify`, `rename`, `merge`, `migrate`,
+  `cleanup-senders`) sat loose in the project root as untracked
+  files; the convention is now a `plans/` folder, ignored like
+  `logs/`, with `--plan-output plans/<name>.csv` on future runs. No
+  code change.
+
 ## 2.65.1 — 2026-11-16
 
 - **Repo hygiene: `derived/` is now git-ignored.** The derived

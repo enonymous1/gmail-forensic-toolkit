@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.65.1. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.65.2. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -203,10 +203,12 @@ leg (one PATCH per label, the messages keep the label under its new
 name) — the least-damaging leg first, with no creates and no
 deletes. `labels cleanup --plan-output <file.csv>` writes the full
 plan to a CSV (one row per operation: old label, new label, message
-count) so the changes can be reviewed before an apply; with
-`--renames-only` it lists just the renames. A label Gmail refuses
-with HTTP 400 or 404 is skipped with a note and the run continues,
-so one bad label cannot abort the rest. Re-point the filters to
+count) so the changes can be reviewed before an apply; plan CSVs
+live in `plans/` (git-ignored), so pass `--plan-output
+plans/<name>.csv` on future runs. With `--renames-only` it lists
+just the renames. A label Gmail refuses with HTTP 400 or 404 is
+skipped with a note and the run continues, so one bad label cannot
+abort the rest. Re-point the filters to
 the brand labels before
 running it, or new mail re-creates the per-sender label. Duplicate
 labels — the same brand under two spellings, e.g. `Home Depot`

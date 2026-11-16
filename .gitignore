@@ -84,5 +84,8 @@ brand-label-review/
 # Per-run log files (one file per run under logs/); audit records,
 # not source.
 logs/
+# Plan CSVs from plan-first commands live in plans/ (git-ignored);
+# they are live-run evidence, regenerable, not source.
+plans/
 # Ruff
 .ruff_cache/

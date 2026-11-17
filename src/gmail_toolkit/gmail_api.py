@@ -63,6 +63,9 @@ _QUOTA_COSTS = {
     "labels.delete": 5,
     "labels.patch": 5,
     "settings.filters.list": 1,
+    "settings.filters.create": 5,
+    "settings.filters.delete": 5,
+    "settings.filters.get": 5,
 }
 
 
@@ -710,6 +713,105 @@ def list_filters(
     )
     filters = response.get("filter", []) if isinstance(response, dict) else []
     return [entry for entry in filters if isinstance(entry, dict)]
+
+
+def list_filters_stabilized(
+    service: GmailService,
+    settings: Settings | None = None,
+    *,
+    max_calls: int = 10,
+    stable_rounds: int = 3,
+) -> tuple[list[dict[str, Any]], int, bool]:
+    """List filters until the returned ID set stops growing.
+
+    ``filters.list`` returns a partial, growing superset (observed
+    live: 346 -> 360 -> 375 across calls, never the full 999), so a
+    single call is not the account's filter list. This loops until
+    the same ID set comes back ``stable_rounds`` times in a row, or
+    ``max_calls`` calls have been made. Returns ``(filters, calls,
+    stabilized)``; ``filters`` is the union of everything seen (one
+    entry per ID, first-seen wins), so even an unstabilized run
+    plans from the best coverage available. Callers must report
+    the seen count and whether the list stabilized.
+    """
+    seen: dict[str, dict[str, Any]] = {}
+    calls = 0
+    run = 0
+    previous_ids: frozenset[str] | None = None
+    while calls < max_calls:
+        current = list_filters(service, settings)
+        calls += 1
+        for entry in current:
+            filter_id = entry.get("id")
+            if filter_id:
+                seen.setdefault(str(filter_id), entry)
+        # The comparison is on the set this call returned, not the
+        # cumulative union: a server flapping between subsets must
+        # not read as stable just because the union stopped growing.
+        ids = frozenset(str(entry["id"]) for entry in current if entry.get("id"))
+        if ids == previous_ids:
+            run += 1
+        else:
+            run = 1
+        previous_ids = ids
+        if run >= stable_rounds:
+            break
+    return list(seen.values()), calls, run >= stable_rounds
+
+
+def _create_filter(service: GmailService, body: dict[str, Any]) -> Any:
+    return service.users().settings().filters().create(userId="me", body=body).execute()
+
+
+def create_filter(
+    service: GmailService, body: dict[str, Any], settings: Settings | None = None
+) -> dict[str, Any]:
+    """Create a filter from an API ``Filter`` body; return the created entry.
+
+    The body is ``{"criteria": {...}, "action": {...}}`` with label
+    IDs (not names) in ``addLabelIds`` — resolve names first via
+    ``list_labels``. The API has no update method: editing a filter
+    is delete + create. A created filter applies to new mail only.
+    """
+    created = execute_with_retry(
+        partial(_create_filter, service, body),
+        settings=settings,
+        operation="settings.filters.create",
+    )
+    return created if isinstance(created, dict) else {}
+
+
+def _delete_filter(service: GmailService, filter_id: str) -> Any:
+    return (
+        service.users().settings().filters().delete(userId="me", id=filter_id).execute()
+    )
+
+
+def delete_filter(
+    service: GmailService, filter_id: str, settings: Settings | None = None
+) -> None:
+    """Delete a filter by its live ID."""
+    execute_with_retry(
+        partial(_delete_filter, service, filter_id),
+        settings=settings,
+        operation="settings.filters.delete",
+    )
+
+
+def _get_filter(service: GmailService, filter_id: str) -> Any:
+    return service.users().settings().filters().get(userId="me", id=filter_id).execute()
+
+
+def get_filter(
+    service: GmailService, filter_id: str, settings: Settings | None = None
+) -> dict[str, Any]:
+    """Fetch one filter by its live ID, retrying transient failures."""
+    fetched = execute_with_retry(
+        partial(_get_filter, service, filter_id),
+        settings=settings,
+        operation="settings.filters.get",
+    )
+    return fetched if isinstance(fetched, dict) else {}
 
 
 def get_label(

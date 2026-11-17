@@ -20,6 +20,10 @@ label *names*; the API uses opaque label IDs, so a live filter's
 ``addLabelIds`` entries are resolved to names via the labels
 inventory (``derived/labels/labels.json``, falling back to
 ``exports/labels/labels.json``) when it exists.
+
+``filters consolidate`` is the one command here that changes
+filters: it merges per-sender filters into one per-domain filter
+(see ``filters_consolidate`` for the rules).
 """
 
 from __future__ import annotations
@@ -675,6 +679,96 @@ def export_cmd(
                 labels_path,
             )
     export_filters_xml(source, output, labels_path)
+
+
+@app.command("consolidate")
+def consolidate(
+    plan_output: Path | None = typer.Option(
+        None,
+        "--plan-output",
+        help=(
+            "Write the plan to this CSV (columns: domain, "
+            "replacement_from, label, archive, never_spam, members, "
+            "member_froms, gains, status, reason, deletes_planned, "
+            "creates_planned) so it can be reviewed before an apply."
+        ),
+    ),
+    apply: bool = typer.Option(
+        False,
+        "--apply",
+        help=(
+            "Execute the plan: per domain, delete that domain's old "
+            "filters, create the domain replacement, and verify it "
+            "live. Without it, only the plan is printed (and "
+            "written, with --plan-output) and nothing changes."
+        ),
+    ),
+) -> None:
+    """Merge per-sender filters into one filter per domain.
+
+    Groups the live filters by the domain of their single-address
+    ``from`` criterion and replaces each group with one filter
+    whose criteria is the bare domain (Gmail's ``from:`` matches
+    any address at the domain). A domain consolidates only when
+    its filters agree on one label value (compared normalized) and
+    agree on every action except never-spam, which is unioned; a
+    domain that disagrees is skipped whole, and filters with extra
+    criteria or a non-single-address ``from`` are left untouched.
+    It defaults to the plan (printed, and written to CSV with
+    ``--plan-output``); only ``--apply`` executes it. An apply
+    re-lists live, recomputes the plan, and acts only on domains
+    still present with the same membership and actions, deleting
+    each domain's old filters before creating its replacement (the
+    account caps at 1,000 filters) and verifying the replacement
+    live before moving on. A per-domain failure is skipped with a
+    note and the run continues; the exit code is non-zero when
+    anything was skipped or failed at apply time. Created filters
+    apply to new mail only.
+    """
+    from ..filters_consolidate import (
+        apply_consolidate_plan,
+        build_consolidate_plan,
+        consolidate_plan_summary,
+        write_consolidate_plan_csv,
+    )
+
+    service = get_gmail_service()
+    plan = build_consolidate_plan(service)
+    if plan_output is not None:
+        written = write_consolidate_plan_csv(plan, plan_output)
+        typer.echo(f"Plan written to {written}")
+    for line in consolidate_plan_summary(plan):
+        typer.echo(line)
+    if not plan.domains and not plan.untouched:
+        return
+    if not apply:
+        typer.echo("\nPlan only — re-run with --apply to execute it.")
+        return
+    typer.echo("\nApplying the plan...")
+    result = apply_consolidate_plan(service, plan)
+    typer.echo(
+        f"\n{len(result.created)} replacement(s) created, "
+        f"{result.deleted} old filter(s) deleted."
+    )
+    if result.skipped:
+        typer.echo(f"{len(result.skipped)} skipped:")
+        for note in result.skipped[:20]:
+            typer.echo(f"  {note}")
+        if len(result.skipped) > 20:
+            typer.echo(f"  ... and {len(result.skipped) - 20} more")
+    if result.failed:
+        typer.echo(f"{len(result.failed)} failed:")
+        for note in result.failed[:20]:
+            typer.echo(f"  {note}")
+        if len(result.failed) > 20:
+            typer.echo(f"  ... and {len(result.failed) - 20} more")
+        typer.echo(
+            "A domain whose create failed keeps its old filters "
+            "deleted: its mail arrives in the inbox unlabeled until "
+            "a replacement is created — re-run to re-plan it."
+        )
+    if result.skipped or result.failed:
+        raise typer.Exit(code=1)
 
 
 if __name__ == "__main__":

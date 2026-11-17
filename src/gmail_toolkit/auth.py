@@ -37,7 +37,8 @@ SCOPES = [
     "https://www.googleapis.com/auth/gmail.labels",
     "https://www.googleapis.com/auth/gmail.modify",
     # Reading filters (users.settings.filters.list) needs this; there
-    # is no read-only filters scope. Only the list call is used.
+    # is no read-only filters scope. `filters consolidate` also uses
+    # it for create, get and delete.
     "https://www.googleapis.com/auth/gmail.settings.basic",
 ]
 

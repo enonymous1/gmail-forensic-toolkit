@@ -1,5 +1,40 @@
 # Changelog
 
+## 2.66.0 — 2026-11-16
+
+- **Merge per-sender filters into per-domain filters (`filters consolidate`).**
+  The account carries one filter per sender (~999 live), and many
+  senders share a domain and the same actions — nine
+  `@trendsource.com` filters, eleven `@prismintelligence.com`
+  filters. One filter whose criteria is the bare domain (`from:
+  trendsource.com` — Gmail's `from:` matches any address at the
+  domain) does the work of all of them. Grouping is by domain plus
+  action agreement, never by domain alone: a domain is not a brand
+  (`aol.com` splits two people, a survey platform's domain serves
+  different clients), so a domain consolidates only when its
+  filters agree on one label value (compared normalized, the same
+  key `labels merge` uses) and agree on every action except
+  never-spam, which is unioned — the plan lists exactly which
+  members gain the label and/or never-spam. Star, mark-read,
+  mark-important and forwarding differences block the domain, and
+  anything the API cannot recreate (a delete, `SPAM` in
+  `addLabelIds`, a category label) blocks it instead of creating a
+  weaker filter. The plan is computed from the live account:
+  `filters.list` is looped until the returned ID set is identical
+  three calls in a row (one call returns a partial, growing
+  superset live) plus `labels.list` to resolve label IDs to names.
+  Plan-first like every other mutating command (`--plan-output
+  plans/consolidate-plan.csv`, only `--apply` executes); the apply
+  re-lists and recomputes, skipping any domain that changed since
+  the plan, then per domain deletes the old filters before
+  creating the replacement (the account caps at 1,000 filters)
+  and verifies it live before moving on. Created filters apply to
+  new mail only. Estimate from the Nov 11 export: 57 domains /
+  166 filters -> 57 replacements (~999 -> ~890), 7 groups blocked
+  on 5 domains; the live plan recomputes it. New API wrappers
+  (`settings.filters.create/delete/get`, 5 units each) route
+  through the existing quota pacer.
+
 ## 2.65.2 — 2026-11-16
 
 - **Repo hygiene: plan CSVs live in `plans/` (git-ignored).** The

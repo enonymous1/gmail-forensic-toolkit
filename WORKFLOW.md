@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.65.2. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.66.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -306,7 +306,18 @@ page saved as a Markdown table. `gmail-toolkit filters export
 (`mailFilters.xml`), the format the web UI's "Import filters"
 accepts — the only way to restore a filter set after a bulk delete,
 since the API has no import/export. Import creates new filters and
-auto-creates the labels they name.
+auto-creates the labels they name. `filters consolidate` is the one
+filters command that changes filters: it merges per-sender filters
+into one filter per domain, plan-first (`--plan-output
+plans/consolidate-plan.csv`, only `--apply` executes). A domain
+consolidates only when its filters agree on one label value
+(compared normalized) and agree on every action except never-spam,
+which is unioned; the plan lists exactly which members gain the
+label and/or never-spam, domains that disagree on the label are
+skipped whole, and the apply deletes each domain's old filters
+before creating its replacement (the account caps at 1,000
+filters) and verifies it live. Created filters apply to new mail
+only.
 
 ## 3. Define the structure
 

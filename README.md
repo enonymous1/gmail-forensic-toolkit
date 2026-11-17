@@ -218,7 +218,21 @@ What it does, in one line each:
   (`derived/labels/labels.json`, falling back to the old `exports/`
   location) when it exists, and an ID that cannot
   be resolved is skipped with a warning rather than written as a
-  wrongly-named label.
+  wrongly-named label. `filters consolidate` is the one filters
+  command that changes filters: it merges per-sender filters into
+  one filter per domain (a filter whose criteria is the bare
+  domain — Gmail's `from:` matches any address at the domain).
+  Plan-first (`--plan-output plans/consolidate-plan.csv`, only
+  `--apply` executes); a domain consolidates only when its filters
+  agree on one label value (compared normalized) and agree on
+  every action except never-spam, which is unioned, and the plan
+  lists exactly which members gain the label and/or never-spam.
+  Domains that disagree on the label are skipped whole, filters
+  with extra criteria or a non-single-address `from` are left
+  untouched, and the apply deletes each domain's old filters
+  before creating its replacement (the account caps at 1,000
+  filters) and verifies it live. Created filters apply to new
+  mail only.
 - **Calendar** — export Google Calendar data as CSV. `calendar calendars`
   lists every calendar, `calendar upcoming` exports the next events on one
   calendar, and `calendar events --all` exports every event of every

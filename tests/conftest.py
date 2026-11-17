@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Iterator
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from googleapiclient.errors import HttpError
 
 from gmail_toolkit import gmail_api
 
@@ -260,16 +262,93 @@ class FakeLabels:
 
 
 class FakeFilters:
-    def __init__(self, filters: list[dict[str, Any]] | None = None) -> None:
+    """Records filters list/create/get/delete calls.
+
+    ``list_responses`` scripts successive ``list`` calls: each call
+    returns the next list in turn (the last repeats), modelling the
+    live ``filters.list`` returning a partial, growing superset.
+    Without it, every list returns ``filters``. ``call_errors``
+    maps ``"delete:<id>"``, ``"create:<from>"`` or ``"get:<id>"``
+    to the exception that call raises. ``ops`` records every
+    create/delete in call order, so a test can assert
+    delete-then-create sequencing. ``created``/``deleted`` are the
+    bodies/ids in creation/deletion order; creates and deletes
+    mutate ``filters`` the way the live account changes, so a later
+    list or get sees them.
+    """
+
+    def __init__(
+        self,
+        filters: list[dict[str, Any]] | None = None,
+        list_responses: list[list[dict[str, Any]]] | None = None,
+        call_errors: dict[str, Exception] | None = None,
+    ) -> None:
         self.filters = filters or []
+        self.list_responses = list_responses
+        self.call_errors = call_errors or {}
+        self._list_calls = 0
+        self.list_calls: list[dict[str, Any]] = []
+        self.get_calls: list[str] = []
+        self.created: list[dict[str, Any]] = []
+        self.deleted: list[str] = []
+        self.ops: list[tuple[str, Any]] = []
 
     def list(self, **kwargs: Any) -> _Request:
+        self.list_calls.append(kwargs)
+        if self.list_responses is not None:
+            index = min(self._list_calls, len(self.list_responses) - 1)
+            self._list_calls += 1
+            return _Request({"filter": self.list_responses[index]})
         return _Request({"filter": self.filters})
+
+    def get(self, **kwargs: Any) -> _Request:
+        filter_id = kwargs["id"]
+        self.get_calls.append(filter_id)
+        error = self.call_errors.get(f"get:{filter_id}")
+        if error is not None:
+            return _Request(None, error=error)
+        for entry in self.filters:
+            if entry.get("id") == filter_id:
+                return _Request(dict(entry))
+        return _Request(
+            None,
+            error=HttpError(
+                SimpleNamespace(status=404, reason="Not Found"),
+                b'{"error": {"errors": [{"reason": "notFound"}], "code": 404}}',
+            ),
+        )
+
+    def create(self, **kwargs: Any) -> _Request:
+        body = kwargs["body"]
+        from_value = (body.get("criteria") or {}).get("from", "")
+        error = self.call_errors.get(f"create:{from_value}")
+        if error is not None:
+            return _Request(None, error=error)
+        created = {"id": f"filter-new-{len(self.created) + 1}", **body}
+        self.created.append(body)
+        self.ops.append(("create", body))
+        self.filters.append(created)
+        return _Request(dict(created))
+
+    def delete(self, **kwargs: Any) -> _Request:
+        filter_id = kwargs["id"]
+        error = self.call_errors.get(f"delete:{filter_id}")
+        if error is not None:
+            return _Request(None, error=error)
+        self.deleted.append(filter_id)
+        self.ops.append(("delete", filter_id))
+        self.filters = [entry for entry in self.filters if entry.get("id") != filter_id]
+        return _Request({})
 
 
 class FakeSettings:
-    def __init__(self, filters: list[dict[str, Any]] | None = None) -> None:
-        self._filters = FakeFilters(filters)
+    def __init__(
+        self,
+        filters: list[dict[str, Any]] | None = None,
+        filter_list_responses: list[list[dict[str, Any]]] | None = None,
+        filter_call_errors: dict[str, Exception] | None = None,
+    ) -> None:
+        self._filters = FakeFilters(filters, filter_list_responses, filter_call_errors)
 
     def filters(self) -> FakeFilters:
         return self._filters
@@ -375,6 +454,8 @@ class FakeService:
         label_details: dict[str, dict[str, Any] | Exception] | None = None,
         raw_messages: dict[str, str] | None = None,
         filters: list[dict[str, Any]] | None = None,
+        filter_list_responses: list[list[dict[str, Any]]] | None = None,
+        filter_call_errors: dict[str, Exception] | None = None,
         label_call_errors: dict[str, Exception] | None = None,
         pages_by_query: (dict[str, dict[str | None, dict[str, Any]]] | None) = None,
         pages_by_label_ids: (
@@ -399,7 +480,9 @@ class FakeService:
             list_fail_once,
         )
         self.labels_api = FakeLabels(labels, label_details, label_call_errors)
-        self.settings_api = FakeSettings(filters)
+        self.settings_api = FakeSettings(
+            filters, filter_list_responses, filter_call_errors
+        )
 
     def users(self) -> FakeUsers:
         return FakeUsers(self.messages_api, self.labels_api, self.settings_api)

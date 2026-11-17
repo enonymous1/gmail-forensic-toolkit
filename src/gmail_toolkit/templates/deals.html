@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Deals — Gmail Forensic Toolkit{% endblock %}
+{% macro base_qs() -%}snapshot={{ snapshot.stem if snapshot }}&amp;q={{ query | urlencode }}&amp;store={{ store | urlencode }}{%- endmacro %}
+{% macro sort_link(col, label) -%}
+  {% if sort_column == col %}
+    {% set next_dir = 'asc' if sort_direction == 'desc' else 'desc' %}
+    {% set arrow = '▼' if sort_direction == 'desc' else '▲' %}
+  {% else %}
+    {% set next_dir = 'desc' if col == 'date' else 'asc' %}
+    {% set arrow = '' %}
+  {% endif %}
+  <a href="/deals?{{ base_qs() }}&amp;sort={{ col }}&amp;dir={{ next_dir }}">{{ label }}{% if arrow %} {{ arrow }}{% endif %}</a>
+{%- endmacro %}
+{% block content %}
+<h1>Slickdeals</h1>
+{% for warning in warnings %}
+<p class="warning">{{ warning }}</p>
+{% endfor %}
+{% if snapshots %}
+<form method="get" action="/deals">
+  <label>Snapshot
+    <select name="snapshot">
+      {% for s in snapshots %}
+      <option value="{{ s.stem }}" {% if snapshot and s.stem == snapshot.stem %}selected{% endif %}>{{ s.display }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <input type="search" name="q" value="{{ query }}" placeholder="Search store or title" aria-label="Search deals by store or title">
+  <select name="store" aria-label="Filter by store">
+    <option value="">All stores</option>
+    {% for name, count in stores %}
+    <option value="{{ name }}" {% if name == store %}selected{% endif %}>{{ name }} ({{ count }})</option>
+    {% endfor %}
+  </select>
+  <input type="hidden" name="sort" value="{{ sort_column }}">
+  <input type="hidden" name="dir" value="{{ sort_direction }}">
+  <button type="submit">Filter</button>
+</form>
+<p class="meta">Snapshot {{ snapshot.display }} — {{ snapshot_total }} deal(s){% if query %} matching &ldquo;{{ query }}&rdquo;{% endif %}{% if store %} from {{ store }}{% endif %}{% if total != snapshot_total %}: {{ total }} shown{% endif %}</p>
+{% if rows %}
+<table class="labels">
+  <thead><tr>
+    <th>{{ sort_link('date', 'Date') }}</th>
+    <th>{{ sort_link('store', 'Store') }}</th>
+    <th>{{ sort_link('title', 'Title') }}</th>
+    <th class="num">{{ sort_link('deal_price', 'Deal price') }}</th>
+    <th class="num">{{ sort_link('list_price', 'List price') }}</th>
+    <th class="num">{{ sort_link('savings', 'Savings') }}</th>
+    <th class="num">{{ sort_link('score', 'Score') }}</th>
+    <th>Deal link</th>
+  </tr></thead>
+  <tbody>
+  {% for row in rows %}
+  <tr>
+    <td>{% if row.report_path %}<a href="/report/{{ row.report_path }}">{{ row.email_date }}</a>{% else %}{{ row.email_date }}{% endif %}</td>
+    <td>{{ row.store }}</td>
+    <td>{{ row.title }}</td>
+    <td class="num">{% if row._deal is not none %}${{ "%.2f"|format(row._deal) }}{% else %}{{ row.deal_price }}{% endif %}</td>
+    <td class="num">{% if row._list is not none %}${{ "%.2f"|format(row._list) }}{% else %}{{ row.list_price }}{% endif %}</td>
+    <td class="num">{% if row._savings is not none %}${{ "%.2f"|format(row._savings) }}{% endif %}</td>
+    <td class="num">{{ row.score }}</td>
+    <td>{% if row.link %}<a href="{{ row.link }}" target="_blank" rel="noopener">View deal</a>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="meta">
+  {% if page > 1 %}<a href="/deals?{{ base_qs() }}&amp;sort={{ sort_column }}&amp;dir={{ sort_direction }}&amp;page={{ page - 1 }}">← Previous</a> {% endif %}
+  Page {{ page }} of {{ total_pages }} — {{ total }} deal(s)
+  {% if page < total_pages %} <a href="/deals?{{ base_qs() }}&amp;sort={{ sort_column }}&amp;dir={{ sort_direction }}&amp;page={{ page + 1 }}">Next →</a>{% endif %}
+</p>
+{% elif read_warning %}
+<p>No deals to show — this snapshot could not be read (see the warning above).</p>
+{% elif query or store %}
+<p>No deals match. Try clearing the search or the store filter.</p>
+{% else %}
+<p>This snapshot contains no deals.</p>
+{% endif %}
+{% else %}
+<p>No deal snapshots found. Run <code>gmail-toolkit messages extract-deals</code> first — it is local-only and reads the archived <code>.eml</code> files under <code>exports/</code>, writing one timestamped CSV and JSON per run under <code>derived/deals/</code>.</p>
+{% endif %}
+{% endblock %}

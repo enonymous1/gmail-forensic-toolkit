@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.67.0 — 2026-11-17
+
+- **Viewer `/deals` page for the Slickdeals extracts.** The deal
+  snapshots `messages extract-deals` writes under `derived/deals/`
+  are now reviewable as a dense full-width table instead of raw
+  CSV/JSON: a snapshot picker (latest run by default,
+  `?snapshot=` for an older run), text search over store + title,
+  a store dropdown with counts, sort on date, store, title, deal
+  price, list price, computed savings, and score (prices sort
+  numerically; a price that does not parse sorts last and its
+  savings cell stays blank, never invented), and 100 rows per page
+  with every control in the URL. Each date links to the source
+  report (`/report/<path>`), each deal link opens in a new tab.
+  The page reads the JSON only, follows the labels page's
+  derived-first / old-`exports/deals/`-fallback contract (the
+  fallback is flagged on the page), and a missing snapshot set is
+  a normal empty state pointing at the extract command; a
+  malformed snapshot is a warning banner with the picker still
+  working. Read-only like the rest of the viewer; the nav gains a
+  Deals link after Filters.
+
 ## 2.66.2 — 2026-11-17
 
 - **Delete the unreferenced `config/brands.json` sample.** The

@@ -183,7 +183,11 @@ What it does, in one line each:
   list price, score, link — and writes one CSV and one JSON under
   `derived/deals/` with a timestamped name. Every row carries the
   source email's date and message id, and the same deal repeating
-  across digests is one row per occurrence. Two honest limits: the
+  across digests is one row per occurrence. The viewer's `/deals`
+  page reads those snapshots (latest run by default, a picker for
+  older runs) as a dense table with search, a store filter, and
+  sorting — including a computed savings column — at 100 rows per
+  page. Two honest limits: the
   links are Slickdeals tracking redirects, kept as-is, and the prices
   are point-in-time — a digest from last week is a price-history
   record, not a live deal. A message with no saved `.eml`, no
@@ -935,7 +939,9 @@ if that port is taken, serve picks a free one instead of failing,
 and `--port 0` picks a free port outright).
 Routes: home counts, `/reports` with search and brand filter, one
 report rendered as HTML plus a raw-Markdown view, `/labels` for the
-label inventory, and `/calendar` for calendars and exported events.
+label inventory, `/deals` for the Slickdeals snapshots (snapshot
+picker, search, store filter, sort including computed savings,
+100 rows per page), and `/calendar` for calendars and exported events.
 It follows your system light/dark setting; the Theme button in the
 nav overrides it (System / Dark / Light, remembered per browser).
 

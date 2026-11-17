@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 import sqlite3
 from collections import Counter
 from email import message_from_bytes
@@ -33,6 +34,22 @@ from .paths import default_derived_dir, first_existing, iter_report_paths
 # Reports per page on /reports. The list used to render every report
 # in one table, which is a ~100 MB page at 300k reports.
 PAGE_SIZE = 100
+
+# Sort columns on /deals (?sort=, ?dir=).
+_DEALS_SORT_COLUMNS = (
+    "date",
+    "store",
+    "title",
+    "deal_price",
+    "list_price",
+    "savings",
+    "score",
+)
+
+# Deal snapshot filenames: <slug>-deals-<YYYY-MM-DD-HHMMSS>.json.
+_DEALS_SNAPSHOT_RE = re.compile(
+    r"^(?P<stem>.+)-deals-(?P<stamp>\d{4}-\d{2}-\d{2}-\d{6})\.json$"
+)
 
 # Content-Security-Policy for the HTML preview: nothing loads from the
 # network at all (no tracking pixel, no webfont, no external image),
@@ -759,6 +776,171 @@ def _read_calendar(root: Path) -> tuple[list[dict[str, str]], list[dict[str, str
     return calendars, events
 
 
+def _parse_deal_price(raw: Any) -> float | None:
+    """A deal price as a number, or None when it does not parse.
+
+    Extracts store prices as plain text without ``$`` or thousands
+    commas (``"19.20"``, ``"10"``); a ``$``, commas, or a ``from ``
+    prefix are stripped too, so a hand-edited snapshot still sorts
+    instead of crashing the page.
+    """
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    text = str(raw or "").strip()
+    for prefix in ("from ", "From ", "FROM "):
+        if text.startswith(prefix):
+            text = text[len(prefix) :].strip()
+    text = text.replace("$", "").replace(",", "").strip()
+    if not text:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _snapshot_display_stamp(stamp: str) -> str:
+    """A snapshot filename stamp as a readable run time."""
+    if len(stamp) == 17:  # YYYY-MM-DD-HHMMSS
+        return f"{stamp[:10]} {stamp[11:13]}:{stamp[13:15]}:{stamp[15:17]}"
+    return stamp
+
+
+def _list_deal_snapshots(root: Path) -> tuple[list[dict[str, Any]], str | None]:
+    """Deal snapshots, newest first; the second value is a warning.
+
+    The derived root (``derived/deals/``) is checked first, then the
+    old location inside the exports dir, so an account that has not
+    migrated yet still works — the fallback is flagged on the page,
+    like :func:`_read_labels`. A missing directory on both sides is
+    a normal empty state. Each entry carries the file stem (the
+    ``?snapshot=`` value), the run timestamp parsed from the
+    filename, and the path. Only the JSON is ever listed: the CSV
+    carries the same rows and the page never reads it.
+    """
+    new_dir = default_derived_dir(root) / "deals"
+    old_dir = root / "deals"
+    warning = None
+    paths: list[Path] = []
+    for directory in (new_dir, old_dir):
+        if not directory.is_dir():
+            continue
+        paths = sorted(directory.glob("*-deals-*.json"))
+        if paths:
+            if directory == old_dir:
+                warning = (
+                    f"Deal snapshots read from {old_dir} (old location); "
+                    "run `exports migrate` to move them to derived/deals/."
+                )
+            break
+    snapshots = []
+    for path in paths:
+        match = _DEALS_SNAPSHOT_RE.match(path.name)
+        stamp = match.group("stamp") if match else ""
+        snapshots.append(
+            {
+                "stem": path.stem,
+                "stamp": stamp,
+                "display": _snapshot_display_stamp(stamp) if stamp else path.stem,
+                "path": path,
+            }
+        )
+    snapshots.sort(key=lambda item: (item["stamp"], item["stem"]), reverse=True)
+    return snapshots, warning
+
+
+def _read_deal_snapshot(path: Path) -> tuple[list[dict[str, Any]], str | None]:
+    """Rows of one deal snapshot; malformed data is a warning.
+
+    Same empty/malformed contract as :func:`_read_labels`: a missing
+    file is a normal empty state, a malformed one is shown as a
+    warning rather than an empty table.
+    """
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError) as exc:
+        return [], f"Could not read {path}: {exc}"
+    if not isinstance(data, list):
+        return [], f"Unexpected deal snapshot shape in {path}: expected a list."
+    return [row for row in data if isinstance(row, dict)], None
+
+
+def _enrich_deal_row(row: dict[str, Any]) -> dict[str, Any]:
+    """A snapshot row with parsed prices and savings attached.
+
+    The stored values stay as-is under their DEAL_FIELDS names; the
+    ``_deal``, ``_list`` and ``_savings`` keys hold floats, or None
+    when the stored text does not parse. Savings is list − deal only
+    when both parse; it is never invented from a missing price.
+    """
+    enriched = dict(row)
+    deal = _parse_deal_price(row.get("deal_price"))
+    list_price = _parse_deal_price(row.get("list_price"))
+    enriched["_deal"] = deal
+    enriched["_list"] = list_price
+    enriched["_savings"] = (
+        list_price - deal if deal is not None and list_price is not None else None
+    )
+    return enriched
+
+
+def _resolve_deals_sort(sort: str, direction: str) -> tuple[str, str]:
+    """Validate a ``?sort=`` + ``?dir=`` pair; return (column, direction).
+
+    Anything unrecognised falls back to date descending. A bare
+    column with no direction sorts date descending, everything else
+    ascending — the same rule as :func:`_resolve_report_sort`.
+    """
+    column = sort if sort in _DEALS_SORT_COLUMNS else "date"
+    if direction not in ("asc", "desc"):
+        return column, "desc" if column == "date" else "asc"
+    return column, direction
+
+
+def _deals_sort_key(row: dict[str, Any], column: str) -> tuple[int, Any]:
+    """Sort key for one column: (0, value) when sortable, (1, 0) when not.
+
+    The 1-group (an unparseable price, a missing score, a blank date)
+    always sorts last, in either direction — the caller sorts the
+    0-group and appends the 1-group instead of reversing the whole
+    list, so a descending sort cannot promote the unknowns to the top.
+    """
+    if column in ("deal_price", "list_price", "savings"):
+        key = {"deal_price": "_deal", "list_price": "_list", "savings": "_savings"}[
+            column
+        ]
+        value = row.get(key)
+        return (0, value) if value is not None else (1, 0.0)
+    if column == "score":
+        try:
+            return (0, int(str(row.get("score"))))
+        except (TypeError, ValueError):
+            return (1, 0)
+    text = str(row.get("email_date" if column == "date" else column, "") or "")
+    return (0, text.casefold()) if text else (1, "")
+
+
+def _sort_deals(
+    rows: list[dict[str, Any]], column: str, direction: str
+) -> list[dict[str, Any]]:
+    """Sort snapshot rows, with a stable newest-first tiebreak.
+
+    Rows are pre-sorted by email date (newest first) then title, so
+    equal sort values keep a deterministic order across pages.
+    """
+    ordered = sorted(rows, key=lambda row: str(row.get("title") or "").casefold())
+    ordered = sorted(
+        ordered, key=lambda row: str(row.get("email_date") or ""), reverse=True
+    )
+    keyed = [row for row in ordered if _deals_sort_key(row, column)[0] == 0]
+    unkeyed = [row for row in ordered if _deals_sort_key(row, column)[0] == 1]
+    keyed.sort(
+        key=lambda row: _deals_sort_key(row, column)[1],
+        reverse=direction == "desc",
+    )
+    return keyed + unkeyed
+
+
 def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
     """Build the viewer app for *exports_dir* (default ``./exports``)."""
     root = Path(exports_dir)
@@ -1101,6 +1283,67 @@ def create_app(exports_dir: Path | str = Path("exports")) -> Flask:
             exports_dir=str(root),
             filters=_resolve_filter_label_ids(rows, labels),
             warning=warning,
+        )
+
+    @app.get("/deals")
+    def deals() -> str:
+        """Deal snapshots from `messages extract-deals`, newest run first."""
+        snapshots, location_warning = _list_deal_snapshots(root)
+        selected = request.args.get("snapshot", "").strip()
+        snapshot = next((item for item in snapshots if item["stem"] == selected), None)
+        if snapshot is None and snapshots:
+            snapshot = snapshots[0]
+        rows: list[dict[str, Any]] = []
+        read_warning = None
+        if snapshot is not None:
+            rows, read_warning = _read_deal_snapshot(snapshot["path"])
+        rows = [_enrich_deal_row(row) for row in rows]
+        query = request.args.get("q", "").strip()
+        store = request.args.get("store", "").strip()
+        sort_column, sort_direction = _resolve_deals_sort(
+            request.args.get("sort", "date"), request.args.get("dir", "")
+        )
+        page = _page_number(request.args.get("page", "1"))
+        # The store dropdown lists the snapshot's stores, not the
+        # filtered ones, so a store is never hidden by the search.
+        stores = sorted(
+            Counter(
+                str(row.get("store") or "") for row in rows if row.get("store")
+            ).items()
+        )
+        found = rows
+        if query:
+            needle = query.casefold()
+            found = [
+                row
+                for row in found
+                if needle in str(row.get("store") or "").casefold()
+                or needle in str(row.get("title") or "").casefold()
+            ]
+        if store:
+            found = [row for row in found if str(row.get("store") or "") == store]
+        found = _sort_deals(found, sort_column, sort_direction)
+        total = len(found)
+        total_pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
+        page = min(page, total_pages)
+        warnings = [warning for warning in (location_warning, read_warning) if warning]
+        return render_template(
+            "deals.html",
+            exports_dir=str(root),
+            snapshots=snapshots,
+            snapshot=snapshot,
+            snapshot_total=len(rows),
+            rows=found[(page - 1) * PAGE_SIZE : page * PAGE_SIZE],
+            stores=stores,
+            query=query,
+            store=store,
+            sort_column=sort_column,
+            sort_direction=sort_direction,
+            page=page,
+            total_pages=total_pages,
+            total=total,
+            read_warning=read_warning,
+            warnings=warnings,
         )
 
     @app.get("/calendar")

@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.66.1. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.67.0. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -125,8 +125,8 @@ gmail-toolkit index stats
 ```
 
 The viewer opens at `http://127.0.0.1:5000` with home counts, a
-searchable report list, per-report HTML, and the label and calendar
-views. The home page's sender and brand counts link to review pages
+searchable report list, per-report HTML, and the label, deals, and
+calendar views. The home page's sender and brand counts link to review pages
 (`/senders`, `/brands`) listing every unique sender/brand with its
 report count, most first; each row links to its reports, and
 `/reports` filters by sender (`?sender=`) as well as by brand. A
@@ -288,7 +288,11 @@ back to sequential, and a second run is idempotent, so it completes
 whatever the first run left. The viewer's Labels
 page is full-width with a filter box; for a from-takeout inventory it
 hides the ID column (it would repeat the Name) and the Unread column
-(it would be blank on every row). To see why a message carries a
+(it would be blank on every row). The Deals page shows the Slickdeals
+snapshots the same way — latest run by default, a picker for older
+runs, search, a store filter, and sorting including a computed
+savings column — with each date linking back to the source report.
+To see why a message carries a
 label, `gmail-toolkit filters list` exports the live filter list to
 `exports/filters/filters.json` — each filter's criteria and actions,
 shown on the viewer's Filters page with label IDs resolved to names

@@ -1026,9 +1026,9 @@ file mapping sender domains to brands:
 Subdomains match their parent domain (`mail.google.com` → Google), and
 unmapped senders fall back to `Individual`. Pass `--brands <file>` to
 `archive`, `organize`, or `batch` to use a different file. When no file is
-given, the built-in defaults above are used — the `config/brands.json`
-file in this repository is an example copy of those defaults, not a file
-the installed CLI reads automatically. A `--brands` path that does not
+given, the built-in defaults above are used — they live in
+`DEFAULT_BRANDS` in `src/gmail_toolkit/branding.py`; no file in this
+repository is read automatically for them. A `--brands` path that does not
 exist prints a warning and falls back to the built-in defaults.
 
 ## Local Development
@@ -1122,7 +1122,6 @@ src/gmail_toolkit/
   cli/               One Typer module per command group, registered in main.py
                      (serve is a top-level command, not a group)
 tests/               Fake services + fixtures, one file per area under test
-config/brands.json   Example brand mapping (see Configuration)
 ```
 
 To add a command: add a Typer module under `src/gmail_toolkit/cli/`,

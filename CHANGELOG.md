@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.66.2 — 2026-11-17
+
+- **Delete the unreferenced `config/brands.json` sample.** The
+  five-entry file was an example copy of the built-in defaults that
+  nothing read — the CLI uses `DEFAULT_BRANDS` in
+  `src/gmail_toolkit/branding.py` when no `--brands` file is given,
+  and the real mapping is the root `brands.json` that `brands
+  suggest` writes. It had also drifted behind the defaults (missing
+  the 2.59.0 canonical pins). The README's Configuration section and
+  file tree no longer reference it.
+
 ## 2.66.1 — 2026-11-16
 
 - **Plan `filters consolidate` from a complete filter export

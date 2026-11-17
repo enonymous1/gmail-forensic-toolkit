@@ -689,8 +689,22 @@ def consolidate(
         help=(
             "Write the plan to this CSV (columns: domain, "
             "replacement_from, label, archive, never_spam, members, "
-            "member_froms, gains, status, reason, deletes_planned, "
-            "creates_planned) so it can be reviewed before an apply."
+            "member_froms, gains, unmatched, status, reason, "
+            "deletes_planned, creates_planned) so it can be reviewed "
+            "before an apply."
+        ),
+    ),
+    from_xml: Path | None = typer.Option(
+        None,
+        "--from-xml",
+        help=(
+            "Plan from a Gmail web-UI filter export (mailFilters.xml) "
+            "instead of the live filter list: the export is the "
+            "complete roster (the live list only ever returns part "
+            "of it), and each member is matched to a live filter by "
+            "from-address plus action. Without it, the plan is "
+            "computed from the live list as before. The apply must "
+            "pass the same file."
         ),
     ),
     apply: bool = typer.Option(
@@ -714,16 +728,23 @@ def consolidate(
     agree on every action except never-spam, which is unioned; a
     domain that disagrees is skipped whole, and filters with extra
     criteria or a non-single-address ``from`` are left untouched.
-    It defaults to the plan (printed, and written to CSV with
-    ``--plan-output``); only ``--apply`` executes it. An apply
-    re-lists live, recomputes the plan, and acts only on domains
-    still present with the same membership and actions, deleting
-    each domain's old filters before creating its replacement (the
-    account caps at 1,000 filters) and verifying the replacement
-    live before moving on. A per-domain failure is skipped with a
-    note and the run continues; the exit code is non-zero when
-    anything was skipped or failed at apply time. Created filters
-    apply to new mail only.
+    With ``--from-xml`` the plan is grouped from a fresh web-UI
+    filter export (the complete roster) instead of the partial
+    live list, and members are matched to live filters by
+    from-address plus action signature. A domain that already has
+    a domain filter is cleaned up instead of skipped: its covered
+    per-sender stragglers are deleted, a straggler with a
+    different label is kept. It defaults to the plan (printed,
+    and written to CSV with ``--plan-output``); only ``--apply``
+    executes it. An apply re-lists live, recomputes the plan, and
+    acts only on domains still present with the same membership
+    and actions, deleting each domain's old filters before
+    creating its replacement (the account caps at 1,000 filters)
+    and verifying the replacement live before moving on. A
+    per-domain failure is skipped with a note and the run
+    continues; the exit code is non-zero when anything was
+    skipped or failed at apply time. Created filters apply to new
+    mail only.
     """
     from ..filters_consolidate import (
         apply_consolidate_plan,
@@ -733,7 +754,14 @@ def consolidate(
     )
 
     service = get_gmail_service()
-    plan = build_consolidate_plan(service)
+    if from_xml is not None and not from_xml.is_file():
+        typer.echo(f"--from-xml file not found: {from_xml}", err=True)
+        raise typer.Exit(code=2)
+    try:
+        plan = build_consolidate_plan(service, xml_path=from_xml)
+    except (OSError, ValueError) as exc:
+        typer.echo(f"cannot plan from {from_xml}: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
     if plan_output is not None:
         written = write_consolidate_plan_csv(plan, plan_output)
         typer.echo(f"Plan written to {written}")
@@ -762,6 +790,7 @@ def consolidate(
             typer.echo(f"  {note}")
         if len(result.failed) > 20:
             typer.echo(f"  ... and {len(result.failed) - 20} more")
+    if result.create_failed:
         typer.echo(
             "A domain whose create failed keeps its old filters "
             "deleted: its mail arrives in the inbox unlabeled until "

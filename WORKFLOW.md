@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.66.0. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.66.1. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -316,8 +316,17 @@ which is unioned; the plan lists exactly which members gain the
 label and/or never-spam, domains that disagree on the label are
 skipped whole, and the apply deletes each domain's old filters
 before creating its replacement (the account caps at 1,000
-filters) and verifies it live. Created filters apply to new mail
-only.
+filters) and verifies it live. Plan from a fresh web-UI export
+with `--from-xml mailFilters.xml` — the live list only ever
+returns part of the account's filters, so the export is the
+grouping source and the live list supplies the filter IDs;
+unmatched members are reported in the `unmatched` CSV column and
+never deleted, and `--apply` needs the same file. A domain that
+already has a domain filter is cleaned up instead of skipped
+(plan status `cleanup`, deletes only): stragglers the domain
+filter covers are deleted, a straggler with a different label is
+kept, the domain filter itself is never deleted. Created filters
+apply to new mail only.
 
 ## 3. Define the structure
 

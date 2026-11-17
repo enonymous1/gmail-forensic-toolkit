@@ -203,7 +203,7 @@ def test_single_member_domain_is_skipped() -> None:
     assert "single filter" in plan.blocked[0].reason
 
 
-def test_existing_domain_filter_blocks_domain() -> None:
+def test_existing_domain_filter_cleans_up_stragglers() -> None:
     filters = [
         _f("f-a1", "amy@acme.example", add=["L-acme"], remove=["INBOX"]),
         _f("f-a2", "bob@acme.example", add=["L-acme"], remove=["INBOX"]),
@@ -211,8 +211,12 @@ def test_existing_domain_filter_blocks_domain() -> None:
     ]
     plan = consolidate.build_consolidate_plan(_service(filters))
     assert plan.consolidatable == []
-    assert len(plan.blocked) == 1
-    assert "already exists" in plan.blocked[0].reason
+    assert len(plan.cleanup_domains) == 1
+    domain = plan.cleanup_domains[0]
+    assert domain.status == "cleanup"
+    assert domain.deletable_ids == frozenset({"f-a1", "f-a2"})
+    assert plan.deletes == 2
+    assert plan.creates == 0
 
 
 def test_star_variance_blocks_domain() -> None:
@@ -306,6 +310,7 @@ def test_plan_csv_columns(tmp_path: Path) -> None:
         "members",
         "member_froms",
         "gains",
+        "unmatched",
         "status",
         "reason",
         "deletes_planned",

@@ -231,8 +231,18 @@ What it does, in one line each:
   with extra criteria or a non-single-address `from` are left
   untouched, and the apply deletes each domain's old filters
   before creating its replacement (the account caps at 1,000
-  filters) and verifies it live. Created filters apply to new
-  mail only.
+  filters) and verifies it live. Plan from a fresh web-UI export
+  with `--from-xml mailFilters.xml`: the live list only ever
+  returns part of the account's filters, so the export is the
+  grouping source and the live list supplies the filter IDs —
+  members are matched by from-address plus action, unmatched
+  members are reported (the `unmatched` CSV column) and never
+  deleted, and `--apply` needs the same file. A domain that
+  already has a domain filter is cleaned up instead of skipped
+  (plan status `cleanup`, deletes only): stragglers the domain
+  filter covers are deleted, a straggler with a different label
+  is kept, the domain filter itself is never deleted. Created
+  filters apply to new mail only.
 - **Calendar** — export Google Calendar data as CSV. `calendar calendars`
   lists every calendar, `calendar upcoming` exports the next events on one
   calendar, and `calendar events --all` exports every event of every

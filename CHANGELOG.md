@@ -1,5 +1,45 @@
 # Changelog
 
+## 2.66.1 — 2026-11-16
+
+- **Plan `filters consolidate` from a complete filter export
+  (`--from-xml`) and clean up stragglers on consolidated domains.**
+  Two defects in 2.66.0, both found by the first live plan: the
+  live `filters.list` only ever returns part of the account's
+  filters (the plan saw 472 of 999), and that partial view defeated
+  the label-conflict guard — two domains planned under one label
+  while the near-complete web-UI export showed a second label at
+  each, so applying would have dual-labelled their mail. And once
+  a domain filter existed, the command skipped that domain on
+  re-runs, so stragglers on consolidated domains could never be
+  cleaned up. `filters consolidate --from-xml mailFilters.xml`
+  plans from a fresh web-UI export instead: the export is the
+  grouping source (the complete roster) and the stabilized live
+  list is used only for filter IDs and verification. Each export
+  member is matched to a live filter by from-address plus action
+  signature (user label IDs, archive, never-spam, star, mark-read,
+  mark-important, never-important, forwarding) — never by
+  from-address alone, so a sender holding two filters with
+  complementary actions pairs with the action-identical one. A
+  member with no live match is reported as unmatched (listed in
+  the new `unmatched` plan-CSV column) and nothing is deleted for
+  it, while the domain still consolidates; live filters whose
+  from-address is absent from the export are counted and left
+  untouched. The plan prints both counts (export filters and
+  live-seen, plus matched/unmatched). `--apply` requires the same
+  `--from-xml` file and re-parses it, acting only on domains
+  still present with the same membership and actions. The export
+  path and SHA-256 are logged at plan and apply time. Second, a
+  domain that already has a bare-domain filter is no longer
+  skipped outright: its per-sender filters are examined one by
+  one, and a straggler the domain filter's actions cover is
+  deleted (plan status `cleanup`, deletes only, creates 0), while
+  a straggler with a different label or extra criteria is kept
+  with its reason, and the domain filter itself is never deleted.
+  The 2.66.0 live-list mode is unchanged for fresh consolidations
+  except for that cleanup, and the 2.66.0 plan CSV is superseded —
+  re-plan from a fresh export.
+
 ## 2.66.0 — 2026-11-16
 
 - **Merge per-sender filters into per-domain filters (`filters consolidate`).**

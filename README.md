@@ -1043,8 +1043,8 @@ exist prints a warning and falls back to the built-in defaults.
 python -m venv .venv
 source .venv/bin/activate   # Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
-ruff check src tests
-ruff format --check src tests
+ruff check src tests scripts
+ruff format --check src tests scripts
 mypy src
 pytest -q
 ```
@@ -1128,6 +1128,8 @@ src/gmail_toolkit/
   cli/               One Typer module per command group, registered in main.py
                      (serve is a top-level command, not a group)
 tests/               Fake services + fixtures, one file per area under test
+scripts/             Standalone tools using the toolkit as a library
+                     (archive_missing.py: sender backup check-and-fetch)
 ```
 
 To add a command: add a Typer module under `src/gmail_toolkit/cli/`,

@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.68.0 — 2026-11-24
+
+- **New script `scripts/archive_missing.py`: sender backup check-and-fetch.**
+  A `from:` search can return the same Message-ID more than once, so a
+  `--limit N` archive run can spend its whole limit on duplicates and
+  never reach the older messages (seen live 2026-11-24: 37 listings
+  for 20 unique 000webhost messages, where the first `--limit 20` run
+  only reached the newest 10). The script checks live against local
+  before fetching anything: it lists the live matches and prints the
+  live count, warns and asks before the header check when the count is
+  over 500, then fetches only the `Message-ID` and `From` headers and
+  prints the review (live messages, unique messages by Message-ID,
+  already archived, missing, duplicates within live), and only after
+  confirmation archives exactly the missing messages with `.eml`
+  saved, through the toolkit's own archive path (same dedup, slicing,
+  quota pacing, and retry as `archive recent`; no labelling). A
+  message with no `Message-ID` header counts as missing — the archive
+  step's own dedup is the backstop. The script installs the quota
+  limiter exactly as the CLI does before any API call; a standalone
+  script does not get the CLI's limiter automatically. Usage:
+  `python scripts/archive_missing.py [--from DOMAIN-OR-ADDRESS]
+  [--exports-dir exports] [--limit N] [--yes]`. `scripts/README.md`
+  documents the two-stage review, the costs, and an example run.
+
 ## 2.67.0 — 2026-11-17
 
 - **Viewer `/deals` page for the Slickdeals extracts.** The deal

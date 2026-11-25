@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.69.0 — 2026-11-24
+
+- **New script `scripts/extract_cashback.py`: Coupons.com cashback
+  rows to CSV.** Reads the saved `.eml` files of one sender
+  directory and writes one row per receipt item and one row per
+  payment (`email_date, type, store, trip_date, product, amount,
+  message_id, report_path`), for import into Sheets. Built for the
+  Coupons.com mail from `no-reply@abmarketing01.com` (25 messages
+  archived 2026-11-24): receipt confirmations (`Great job, we got
+  your receipt!` — `You've successfully submitted your receipt for
+  <store> on <MM/DD/YYYY> for the following:` plus `<product>
+  $<amount> saved` per item) and payment notifications (`You got
+  paid! See your cash back`). The payment sentence carries an empty
+  store slot (`trip to on <date>`) — a payment records a blank
+  store, never a guessed one, and payments are never joined to
+  receipts. Amounts are plain numbers without `$` or commas so
+  Sheets sums the column. A message matching neither shape (the app
+  notice is one) is counted as skipped/unparsed with its subject
+  printed, never silently dropped; an `.eml` that cannot be read,
+  or one with no plain-text part, is skipped and counted the same
+  way. Local only, no API calls. Usage:
+  `python scripts/extract_cashback.py [--dir DIR] [--output CSV]`
+  (`--dir` prompted for when omitted; `--output` defaults to
+  `cashback.csv`). `scripts/README.md` documents the columns, the
+  blank-store quirk, and the skip rule.
+
 ## 2.68.0 — 2026-11-24
 
 - **New script `scripts/archive_missing.py`: sender backup check-and-fetch.**

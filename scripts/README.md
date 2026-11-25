@@ -71,3 +71,54 @@ Estimated archive cost: ~100 units (10 message(s) x ~10 units).
 Archive 10 missing message(s)? [y/N] y
 10 archived, 0 skipped.
 ```
+
+## extract_cashback.py — Coupons.com cashback rows to CSV
+
+Extracts cashback rows from the saved `.eml` files of one sender
+directory into a Sheets-importable CSV — one row per receipt item
+and one row per payment. Local only: no Gmail API calls, no auth,
+no quota. Built for the Coupons.com mail from
+`no-reply@abmarketing01.com` (25 messages archived 2026-11-24);
+the two shapes it knows are that sender's receipt confirmations
+(`Great job, we got your receipt!`) and payment notifications
+(`You got paid! See your cash back`).
+
+```powershell
+python scripts\extract_cashback.py [--dir DIR] [--output CSV]
+```
+
+With no `--dir` it prompts: `Directory holding the .eml files: `.
+`--output` defaults to `cashback.csv` in the current directory.
+Only `*.eml` in the given directory is read, in sorted order, and
+the `.md` report beside each `.eml` is never parsed — the plain-text
+part of the `.eml` is the source. A message without a saved `.eml`
+is skipped and counted.
+
+### Columns
+
+`email_date, type, store, trip_date, product, amount, message_id,
+report_path`. `type` is `receipt` or `payment`. `email_date` is the
+`.eml` Date header as ISO `YYYY-MM-DD`; `trip_date` is the body date
+(`MM/DD/YYYY`) converted to ISO. `amount` is the plain number without
+`$` or commas (`1.0`, `2.0`) so Sheets sums the column. `report_path`
+is the `.md` report beside the `.eml` (same filename stem), falling
+back to the `.eml` path when the `.md` is absent.
+
+### The blank-store quirk
+
+The payment sentence reads `Your cash back in the amount of $2.0
+for your shopping trip to on 03/08/2023 is in your PayPal account.`
+— the store slot is empty. A payment records a blank store, never a
+guessed one; if a store is present it is recorded as written. The
+amounts match the receipt totals, but payments are never joined to
+receipts — each message is recorded as what it says.
+
+### What it counts
+
+The run prints the `.eml` files read, the rows written (receipt
+rows + payment rows), the messages skipped/unparsed with their
+subjects, and the output path. A message matching neither shape
+(the app notice `Our App Will Only Be Available For 1 More Month!`
+is one) is skipped and its subject printed, never silently dropped.
+A receipt with no items parses with zero rows; an `.eml` that cannot
+be read, or one with no plain-text part, is skipped and counted.

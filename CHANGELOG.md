@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.71.1 — 2026-12-15
+
+- **README/WORKFLOW truth pass (docs only, no behavior change).**
+  README test count corrected (88 → 835, measured); both gate
+  listings aligned with the real five-command gate (`scripts`
+  scope and the `FORCE_COLOR=1` leg were missing in places);
+  viewer route list completed (`/senders`, `/brands`, `/dates`,
+  `/filters` were missing); theme-control wording updated to the
+  Light/Dark/Auto icon picker in README and WORKFLOW; WORKFLOW
+  version line, extract-deals output path (`derived/deals/`), and
+  the `labels merge` details-file default corrected to match the
+  code. Example report header now shows the current version.
+
 ## 2.71.0 — 2026-12-15
 
 - **Viewer theme control now matches the Light/Dark/Auto spec.**

@@ -449,8 +449,8 @@ gmail-toolkit calendar upcoming --max-results 10
 gmail-toolkit calendar events --all
 
 # Browse exports in a browser (read-only, localhost only)
-# Follows your system light/dark setting; the Theme button in the nav
-# overrides it (System / Dark / Light, remembered per browser).
+# Follows your system light/dark setting; the theme icon in the nav
+# overrides it (Light / Dark / Auto, remembered per browser).
 # The home page links the sender and brand counts to review pages
 # (/senders, /brands) listing every unique sender/brand with its
 # report count, most first; each row links to its reports, and the
@@ -938,12 +938,15 @@ for now).
 if that port is taken, serve picks a free one instead of failing,
 and `--port 0` picks a free port outright).
 Routes: home counts, `/reports` with search and brand filter, one
-report rendered as HTML plus a raw-Markdown view, `/labels` for the
-label inventory, `/deals` for the Slickdeals snapshots (snapshot
-picker, search, store filter, sort including computed savings,
-100 rows per page), and `/calendar` for calendars and exported events.
-It follows your system light/dark setting; the Theme button in the
-nav overrides it (System / Dark / Light, remembered per browser).
+report rendered as HTML plus a raw-Markdown view, `/senders`,
+`/brands`, and `/dates` for per-sender, per-brand, and per-day
+report counts, `/labels` for the label inventory, `/filters` for
+the exported filter list, `/deals` for the Slickdeals snapshots
+(snapshot picker, search, store filter, sort including computed
+savings, 100 rows per page), and `/calendar` for calendars and
+exported events.
+It follows your system light/dark setting; the theme icon in the
+nav overrides it (Light / Dark / Auto, remembered per browser).
 
 `/reports` is a three-pane workspace: a sidebar with the search and
 brand filter plus a brand list with report counts, a dense grid of
@@ -982,7 +985,7 @@ real mailbox):
 ---
 Brand: Example
 Sender: Fictional Sender <sender@example.com>
-ToolkitVersion: 2.7.0
+ToolkitVersion: 2.71.1
 Date: '2026-07-21 10:00:00'
 Timezone: '-0400'
 Subject: 'Security alert: meeting invite'
@@ -1047,9 +1050,10 @@ ruff check src tests scripts
 ruff format --check src tests scripts
 mypy src
 pytest -q
+FORCE_COLOR=1 pytest -q
 ```
 
-All 88 tests run offline against fake Gmail/Calendar services and synthetic
+All 835 tests run offline against fake Gmail/Calendar services and synthetic
 fixtures in `tests/conftest.py`; no test touches a live Google API or needs
 credentials. A live Gmail/Calendar run (OAuth flow, real pagination, label
 creation) is the remaining check, on your own account, after any change
@@ -1157,8 +1161,9 @@ Release checklist for a maintainer:
    `pyproject.toml` (they are duplicated by hand — keep them in sync).
 2. Add a `CHANGELOG.md` entry describing what changed and what was
    deliberately left out.
-3. Run the full gate: `ruff check src tests`, `ruff format --check
-   src tests`, `mypy src`, `pytest -q`.
+3. Run the full gate: `ruff check src tests scripts`,
+   `ruff format --check src tests scripts`, `mypy src`, `pytest -q`,
+   `FORCE_COLOR=1 pytest -q`.
 4. Verify from a fresh checkout in a fresh virtualenv, including
    `gmail-toolkit --version` and `gmail-toolkit --help`.
 5. Tag the release in git only after the release commit is pushed, so the

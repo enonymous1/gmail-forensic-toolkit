@@ -1,6 +1,6 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.67.0. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.71.1. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
 to the live Gmail inbox. Detail for each command lives in
@@ -157,8 +157,9 @@ sorting numerically.
 list and counts, a dense grid, and an inspector below it that loads
 a clicked report without leaving the page; the divider between grid
 and inspector drags to resize. It follows your system light/dark
-setting, with a Theme button in the nav to override it. The index (`exports/index.db`) is a derived cache over the
-reports — brand, sender, subject, body, recipients, Takeout labels,
+setting, with a theme icon in the nav to override it
+(Light / Dark / Auto). The index (`exports/index.db`) is a derived
+cache over the reports — brand, sender, subject, body, recipients, Takeout labels,
 threading and authentication headers, attachment info, the `.eml`
 catalog, and the structured indicators — searchable with FTS5, and
 pivotable by indicator: `index search --domain evil.example.org`,
@@ -223,9 +224,10 @@ pure delete, and every other empty user label is deleted in the
 same plan. Empty system labels are excluded and named in the plan
 — system labels are never deleted. Counts come from a joined
 details file (`--details`, defaulting to
-`exports/labels/details/joined_label_details.json` when it
-exists) or a live fetch; each delete re-checks the label is still
-empty before deleting it. Whether the live labels still match the
+`derived/labels/details/joined_label_details.json` when it
+exists, falling back to the old `exports/` location) or a live
+fetch; each delete re-checks the label is still empty before
+deleting it. Whether the live labels still match the
 folders is `labels verify`'s job: one `labels.list` call plus a scan
 of the top-level brand folders under `exports/`, read-only, printing
 the counts per class (exact, name drift, collisions, folders with no
@@ -269,7 +271,7 @@ the archived reports for Slickdeals (both
 `--sender` for one address), parses each message's saved `.eml`
 plain-text part for deal blocks — store, title, deal price, list
 price, score, link — and writes one CSV and one JSON under
-`exports/deals/` with a timestamped name. Every row carries the
+`derived/deals/` with a timestamped name. Every row carries the
 source email's date and message id, and the same deal repeating
 across digests is one row per occurrence. Two honest limits: the
 links are Slickdeals tracking redirects, kept as-is, and the

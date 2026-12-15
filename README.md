@@ -1129,7 +1129,10 @@ src/gmail_toolkit/
                      (serve is a top-level command, not a group)
 tests/               Fake services + fixtures, one file per area under test
 scripts/             Standalone tools using the toolkit as a library
-                     (archive_missing.py: sender backup check-and-fetch)
+                     (archive_missing.py: sender backup check-and-fetch;
+                     archive_missing_label.py: label backup check-and-fetch;
+                     extract_cashback.py: Coupons.com cashback rows to CSV;
+                     wellfound_digest.py: Wellfound digest check/archive/extract)
 ```
 
 To add a command: add a Typer module under `src/gmail_toolkit/cli/`,

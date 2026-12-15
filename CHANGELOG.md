@@ -1,5 +1,56 @@
 # Changelog
 
+## 2.70.0 — 2026-11-25
+
+- **New script `scripts/wellfound_digest.py`: Wellfound job-digest
+  check, archive, and extract.** Finds the daily job-alert digests
+  from `team@hi.wellfound.com`, classifies them against the local
+  archive (live / unique / already archived / missing / duplicates,
+  same two-stage review and dedup as `archive_missing.py`), archives
+  the missing ones with `save_eml=True`, and extracts the job links
+  to `<sender-dir>/wellfound-digest-jobs.json` (CSV copy with
+  `--csv`). Default is check-only; `--archive` fetches the missing
+  messages (asks first unless `--yes`), `--extract` is local only
+  and touches no Gmail API. The scheduled form is `--days 2 --yes
+  --archive --extract` (cron and Task Scheduler examples in
+  `scripts/README.md`). Exported URLs are sanitized to canonical
+  `https://wellfound.com/jobs/<id>-<slug>` (click redirects unwrapped
+  only to Wellfound job URLs, tracking params stripped, anything
+  that is not a Wellfound job URL never exported); a message with no
+  job link is counted as unparsed with its subject printed, never
+  silently dropped. **Digest format is unverified:** no digest email
+  had arrived when the extractor was written (alerts turned on
+  2026-11-24), so version 1 harvests only the format-agnostic job
+  links and leaves company, salary, and location null — the raw
+  `.eml` is preserved in the archive so the parser can be tightened
+  on the first real digest. Usage:
+  `python scripts/wellfound_digest.py [--from ADDRESS] [--days N |
+  --since YYYY-MM-DD] [--exports-dir exports] [--limit N]
+  [--archive] [--extract] [--output JSON] [--csv] [--label] [--yes]
+  [--dry-run]`. 31 offline tests in
+  `tests/test_wellfound_digest.py`.
+
+- **New script `scripts/archive_missing_label.py`: label backup
+  check-and-fetch.** The `archive_missing.py` idea for a whole
+  label: resolves the label name to a Gmail label ID (normalized
+  match — case and separators ignored), lists the label's messages
+  (IDs only, paginated), and checks each one against the local
+  archive via `exports/index.db`, then archives exactly the missing
+  messages with `save_eml=True`. Prints the two-stage review (live /
+  unique / already archived / missing / duplicates within live),
+  the estimated archive cost (~10 units per missing message), and
+  asks before fetching. The already-archived count comes from the
+  index, so run `gmail-toolkit index update` first to make it
+  exact; `--no-index-check` skips the lookup entirely (every live
+  message counts as missing, the archive step's dedup is the
+  backstop). One design note: the index stores no Gmail-ID column,
+  so the check keys on the RFC Message-ID (which the index does
+  store) — that is why the review fetches headers and keeps the
+  unique/duplicates accounting. Usage:
+  `python scripts/archive_missing_label.py [--label NAME]
+  [--exports-dir exports] [--limit N] [--yes] [--no-index-check]`.
+  40 offline tests in `tests/test_archive_missing_label.py`.
+
 ## 2.69.0 — 2026-11-24
 
 - **New script `scripts/extract_cashback.py`: Coupons.com cashback

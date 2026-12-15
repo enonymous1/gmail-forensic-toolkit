@@ -1,0 +1,21 @@
+version: 2
+updates:
+  # Grouped monthly so dependency and action bumps arrive as one
+  # reviewable PR per ecosystem instead of a drip of single PRs.
+  # Security updates are not on this schedule.
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    groups:
+      pip:
+        patterns:
+          - "*"
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    groups:
+      github-actions:
+        patterns:
+          - "*"

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.71.5 — 2026-12-15
+
+- **macOS CI trimmed to Python 3.13 (CI only, no behavior change).**
+  The macOS 3.10–3.12 matrix legs were cancelled in queue on two
+  consecutive runs without ever starting (runner starvation; macOS
+  3.13 and the full Ubuntu/Windows matrix were green). They are now
+  excluded from the matrix, leaving 9 jobs; README and
+  `docs/workflows.md` updated to match.
+
 ## 2.71.4 — 2026-12-15
 
 - **README screenshots (docs only, no behavior change).** The viewer

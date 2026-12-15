@@ -7,9 +7,11 @@ same commit as any workflow change.
 ## CI — `.github/workflows/ci.yml`
 
 Runs on every push to `main` and on every pull request. One `test` job
-across a matrix of Ubuntu, Windows, and macOS runners × Python
-3.10–3.13, mirroring the local gate set so CI catches what local
-delivery should:
+across a matrix of Ubuntu and Windows runners × Python 3.10–3.13,
+plus macOS on Python 3.13 only (the macOS 3.10–3.12 legs were
+cancelled in queue on consecutive runs — runner starvation, never
+started — so they are excluded), mirroring the local gate set so CI
+catches what local delivery should:
 
 1. Install: `pip install -e ".[dev]"`.
 2. Lint and format: `ruff check src tests scripts` and

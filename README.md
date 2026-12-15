@@ -241,7 +241,7 @@ Example report header, from a synthetic fixture message:
 ---
 Brand: Example
 Sender: Fictional Sender <sender@example.com>
-ToolkitVersion: 2.71.4
+ToolkitVersion: 2.71.5
 Date: '2026-07-21 10:00:00'
 Timezone: '-0400'
 Subject: 'Security alert: meeting invite'
@@ -293,9 +293,10 @@ FORCE_COLOR=1 pytest -q
 
 All 836 tests run offline against fake Gmail/Calendar services and
 synthetic fixtures; no test touches a live Google API or needs
-credentials. CI runs the same gates on Ubuntu, Windows, and macOS
-across Python 3.10–3.13. A live run on your own account is the
-remaining check after changes to auth or the API wrappers.
+credentials. CI runs the same gates on Ubuntu and Windows across
+Python 3.10–3.13, and on macOS with Python 3.13. A live run on your
+own account is the remaining check after changes to auth or the API
+wrappers.
 
 Layout: `src/gmail_toolkit/` holds `auth.py` (OAuth), `gmail_api.py`
 / `calendar_api.py` (paginated, retrying wrappers), `branding.py`,

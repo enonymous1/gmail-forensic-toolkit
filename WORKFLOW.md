@@ -1,10 +1,11 @@
 # Workflow: Takeout in, review, plan, apply to the live inbox
 
-For gmail-forensic-toolkit 2.71.1. The whole loop in one place: bring a
+For gmail-forensic-toolkit 2.71.3. The whole loop in one place: bring a
 Google Takeout in, review and analyze it offline, define an
 organization structure from what you found, and apply that structure
-to the live Gmail inbox. Detail for each command lives in
-[README.md](README.md); this file is the order to run them in.
+to the live Gmail inbox. Command reference lives in
+[README.md](README.md) and `--help`; this file is the order to run
+them in.
 
 ## 0. Setup (once)
 
@@ -34,9 +35,11 @@ The scopes, and what each is for: `gmail.readonly` (reading messages),
 `INBOX` when organising), `gmail.settings.basic` (reading the filter
 list only — there is no read-only filters scope), `calendar.readonly`
 (calendar commands only).
-Only `organize` ever changes labels, and only after you have seen its
-`--dry-run` output. Everything else in this guide is read-only until
-step 4.
+The commands that change Gmail — `organize`, `labels
+cleanup/merge/cleanup-senders`, `messages relabel`, `filters
+consolidate`, `archive recent --label` — are plan-first: print the
+plan or dry run, review it, then apply explicitly. Everything else
+in this guide is read-only until step 4.
 
 Multiple accounts: one working directory per account. Everything is
 relative to the directory you run the CLI from — `credentials/` and
@@ -110,7 +113,13 @@ files for messages already imported.
 Optional, at import time: `--extract-attachments` saves attachment
 bytes beside each report in a `<stem>.attachments` directory (also
 opt-in; attachments can carry malware and a large Takeout can hold
-gigabytes of them).
+gigabytes of them — `mbox preview` reports total attachment files
+and bytes first). Attachment filenames are treated as untrusted:
+directory components are stripped, illegal characters removed,
+Windows-reserved stems prefixed, and same-name attachments in one
+message get numeric suffixes, so an extracted file always lands
+inside its own directory; the index and viewer skip `*.attachments`
+directories, so even a `.md` attachment is never listed as a report.
 
 ## 2. Review and analyze, offline
 
@@ -249,13 +258,18 @@ rederive-brands`, which rewrites only the Brand line in each
 mismatched report (plan-first, `--plan-output` writes folder,
 old_brand, new_brand, reports), and `index update` follows, since
 the index stores brand from frontmatter. The sender-string labels
-are cleaned up by `labels cleanup-senders`: nested oddballs move
-onto their parent label and are deleted (only when the parent
-exists live), top-level oddballs are renamed to their display
-name — plan-first, `--plan-output` writes op, label, target,
-messages, and an apply re-checks each oddball is still present,
-re-checks a moved label is empty before deleting it, and
-re-checks a rename target is still free. Re-filing
+the relabel never touched — a quoted display name plus an
+angle-bracketed address, e.g. `"Sweet, Becky" <BSweet@novec.com>` —
+are cleaned up by `labels cleanup-senders`: each message under one
+is re-derived to the brand its own sender derives (the address in
+the label name is never trusted), moved onto that brand label with
+`batchModify` (created only when no normalized match exists live, so
+a derived `Trendsource` lands on the existing `TrendSource`), and
+the oddball is deleted once empty. Plan-first (`--plan-output`
+writes label, target_brand, target_label, target_is_new,
+target_has_folder, messages, with a quota estimate); an apply
+re-derives and acts only on oddballs still present with the same
+derivation, and re-checks a moved label is empty before deleting it. Re-filing
 the messages is `messages relabel`: it groups the deleted labels by
 sender address, lists each sender's messages (`from:{address}`) and
 applies the brand label with `batchModify` (1,000 per call), newest
@@ -411,6 +425,43 @@ copy of the file free beside the source while it runs.
 | Organize plan (the structure) | `organize-plan.json` (or your `--output`) |
 | Brands mapping | your brands JSON file, or the built-in defaults |
 | OAuth credentials / token | `credentials/credentials.json`, `credentials/token.json` (git-ignored) |
+
+## Quota, retries, and logs
+
+Live runs pace themselves against Gmail's quota: every call books
+its published cost (list/get 5 units, label writes 5, `batchModify`
+50, a batch call 5 per sub-request) against a token bucket refilled
+at 2,400 units/min and capped at a 250-unit burst, so spend is
+steady at ~40 units/sec instead of the whole budget going out at
+once — a rolling 60-second cap alone let 2,375 units out in ~7s and
+the server refused most of a 1,000-message fetch (live, 2026-11-13).
+Google documents 6,000 units/min per user, but live full runs
+tripped near 3,000/min, and the pacer only sees this process's calls
+(your phone and the web UI share the same bucket), so the budget
+sits below both. `GMAIL_QUOTA_UNITS_PER_MINUTE` overrides it. A
+quota refusal retries after a full 60 seconds, not the usual
+doubling backoff — the minute's allowance is spent, and a retry a
+second later lands in the same spent minute. Batch fetches run 25
+messages at a time and archive runs are sliced 100 at a time, so a
+fatal error in a later slice leaves earlier slices already archived.
+Other transient failures (429/5xx, socket timeout, dropped
+connection, TLS/DNS error) retry with backoff; a non-retryable 4xx
+raises at once. Each attempt waits up to 120 seconds
+(`Settings.http_timeout_seconds`): the googleapiclient default is
+60s, and a large account's filters list takes ~65s to answer, so 60s
+fires before the response arrives and the failure looks like a
+network timeout instead of the server's real answer.
+
+Every run leaves a record. Without `--log-file`, each run writes
+`logs/<command>/<timestamp>.log` (one file per run, never mixed;
+`GMAIL_AUTO_LOG=0` turns it off) and prints where it went;
+`--log-file <path>` before the subcommand writes there instead and
+always gets the full DEBUG record. `--verbose` before the subcommand
+adds debug logging to stderr. Every live API call is logged with its
+method name and duration, and label-mutating commands log one line
+per label touched, so the log is an audit trail of what changed.
+Each log starts with a header naming the run (date, command,
+version).
 
 ## Limits to know before you start
 

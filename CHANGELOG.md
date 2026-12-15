@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.71.3 — 2026-12-15
+
+- **README restructured (docs only, no behavior change).** The
+  1,251-line README (250-line Description essay, exhaustive Usage
+  command dump, deep-dives duplicating WORKFLOW.md) is now a
+  ~320-line portfolio README: one-paragraph summary, feature list,
+  quickstart with the five real scopes, a command-group map pointing
+  at `--help`, condensed how-it-works, configuration, development
+  gates, and troubleshooting. Operational detail that lived only in
+  the README — quota pacing/retries, run logging, attachment
+  filename sanitization — moved into WORKFLOW.md, which also drops
+  two stale claims (only `organize` mutates Gmail; the old
+  cleanup-senders design). Stale README claims corrected in passing:
+  the scope table now lists `gmail.settings.basic` and names every
+  Gmail-mutating command; the example report shows the current
+  version.
+
 ## 2.71.2 — 2026-12-15
 
 - **Windows CI test fixes (tests only, no behavior change).** First

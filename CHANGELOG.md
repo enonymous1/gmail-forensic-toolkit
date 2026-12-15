@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.71.4 — 2026-12-15
+
+- **README screenshots (docs only, no behavior change).** The viewer
+  now has a Screenshots section: reports workspace, deals, and label
+  inventory in light and dark, captured headless at 1440×900 from the
+  real viewer over synthetic fixture data (42 invented reports, no
+  real mail). Shots live in `screenshots/` with a manifest recording
+  page, theme, viewport, and capture method; a guard test keeps the
+  files, manifest, and README references in agreement. Desktop only —
+  the viewer is desktop-dense and has no mobile layout yet.
+
 ## 2.71.3 — 2026-12-15
 
 - **README restructured (docs only, no behavior change).** The

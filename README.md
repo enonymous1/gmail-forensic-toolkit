@@ -35,6 +35,28 @@ For the end-to-end operating procedure — Takeout in, review, plan,
 apply — see [WORKFLOW.md](WORKFLOW.md). Server-side Gmail failures and
 other known issues are in [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 
+## Screenshots
+
+The read-only local viewer (`gmail-toolkit serve`), light and dark,
+over synthetic fixture data — every brand and message invented.
+Capture details are in
+[screenshots/manifest.json](screenshots/manifest.json).
+
+Reports workspace: brand sidebar, report grid, inspector pane.
+
+<img src="screenshots/reports-light.png" alt="Reports workspace, light theme" width="49%">
+<img src="screenshots/reports-dark.png" alt="Reports workspace, dark theme" width="49%">
+
+Deals extracted from archived digests, with prices and savings.
+
+<img src="screenshots/deals-light.png" alt="Deals page, light theme" width="49%">
+<img src="screenshots/deals-dark.png" alt="Deals page, dark theme" width="49%">
+
+Label inventory: system labels and the Archive-Brands hierarchy.
+
+<img src="screenshots/labels-light.png" alt="Label inventory, light theme" width="49%">
+<img src="screenshots/labels-dark.png" alt="Label inventory, dark theme" width="49%">
+
 ## Quickstart
 
 Requires Python 3.10+ and a Google Cloud project with the Gmail API
@@ -219,7 +241,7 @@ Example report header, from a synthetic fixture message:
 ---
 Brand: Example
 Sender: Fictional Sender <sender@example.com>
-ToolkitVersion: 2.71.3
+ToolkitVersion: 2.71.4
 Date: '2026-07-21 10:00:00'
 Timezone: '-0400'
 Subject: 'Security alert: meeting invite'
@@ -269,7 +291,7 @@ pytest -q
 FORCE_COLOR=1 pytest -q
 ```
 
-All 835 tests run offline against fake Gmail/Calendar services and
+All 836 tests run offline against fake Gmail/Calendar services and
 synthetic fixtures; no test touches a live Google API or needs
 credentials. CI runs the same gates on Ubuntu, Windows, and macOS
 across Python 3.10–3.13. A live run on your own account is the

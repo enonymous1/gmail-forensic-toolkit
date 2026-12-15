@@ -1,0 +1,92 @@
+{
+    "captured": "2026-12-15",
+    "fixture": "Synthetic exports seeded for screenshots: 42 invented reports across 10 fictional brands (example domains), a 24-label inventory, 18 filters, 14 calendar events, and a 28-row deals snapshot. No real mail.",
+    "method": "Headless Chrome for Testing 156.0.8078.4 via Playwright, fresh browser context per shot, explicit Light/Dark theme mode (localStorage gft-theme) with matching prefers-color-scheme emulation. Desktop viewport only; the viewer is desktop-dense and has no mobile layout yet, so there are no mobile shots.",
+    "screenshots": [
+        {
+            "device": "Desktop Chrome (headless, emulation)",
+            "device_scale_factor": 1,
+            "file": "reports-light.png",
+            "note": "Three-pane workspace with a report open in the inspector.",
+            "page": "/reports",
+            "theme": "light",
+            "touch": false,
+            "user_agent": "HeadlessChrome/156.0.8078.4",
+            "viewport": {
+                "height": 900,
+                "width": 1440
+            }
+        },
+        {
+            "device": "Desktop Chrome (headless, emulation)",
+            "device_scale_factor": 1,
+            "file": "reports-dark.png",
+            "note": "Three-pane workspace with a report open in the inspector.",
+            "page": "/reports",
+            "theme": "dark",
+            "touch": false,
+            "user_agent": "HeadlessChrome/156.0.8078.4",
+            "viewport": {
+                "height": 900,
+                "width": 1440
+            }
+        },
+        {
+            "device": "Desktop Chrome (headless, emulation)",
+            "device_scale_factor": 1,
+            "file": "deals-light.png",
+            "note": "Extracted deal snapshot with prices, savings, and scores.",
+            "page": "/deals",
+            "theme": "light",
+            "touch": false,
+            "user_agent": "HeadlessChrome/156.0.8078.4",
+            "viewport": {
+                "height": 900,
+                "width": 1440
+            }
+        },
+        {
+            "device": "Desktop Chrome (headless, emulation)",
+            "device_scale_factor": 1,
+            "file": "deals-dark.png",
+            "note": "Extracted deal snapshot with prices, savings, and scores.",
+            "page": "/deals",
+            "theme": "dark",
+            "touch": false,
+            "user_agent": "HeadlessChrome/156.0.8078.4",
+            "viewport": {
+                "height": 900,
+                "width": 1440
+            }
+        },
+        {
+            "device": "Desktop Chrome (headless, emulation)",
+            "device_scale_factor": 1,
+            "file": "labels-light.png",
+            "note": "Label inventory: system labels plus Archive-Brands user labels.",
+            "page": "/labels",
+            "theme": "light",
+            "touch": false,
+            "user_agent": "HeadlessChrome/156.0.8078.4",
+            "viewport": {
+                "height": 900,
+                "width": 1440
+            }
+        },
+        {
+            "device": "Desktop Chrome (headless, emulation)",
+            "device_scale_factor": 1,
+            "file": "labels-dark.png",
+            "note": "Label inventory: system labels plus Archive-Brands user labels.",
+            "page": "/labels",
+            "theme": "dark",
+            "touch": false,
+            "user_agent": "HeadlessChrome/156.0.8078.4",
+            "viewport": {
+                "height": 900,
+                "width": 1440
+            }
+        }
+    ],
+    "toolkit_version": "2.71.4"
+}

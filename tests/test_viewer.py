@@ -499,7 +499,7 @@ def test_every_new_tab_link_has_noopener_noreferrer() -> None:
     templates = Path(__file__).parent.parent / "src/gmail_toolkit/templates"
     checked = 0
     for template in sorted(templates.glob("*.html")):
-        for tag in re.findall(r"<a\b[^>]*>", template.read_text()):
+        for tag in re.findall(r"<a\b[^>]*>", template.read_text(encoding="utf-8")):
             if 'target="_blank"' in tag:
                 checked += 1
                 assert 'rel="noopener noreferrer"' in tag, (template.name, tag)

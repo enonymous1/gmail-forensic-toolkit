@@ -513,7 +513,9 @@ def test_build_merge_plan_with_default_details_file(
     with monkeypatch.context() as patch:
         patch.chdir(tmp_path)
         plan = merge.build_merge_plan(_merge_service())
-    assert plan.counts_source.endswith(
+    # Separator-normalized: counts_source embeds str(Path), backslashes
+    # on Windows.
+    assert plan.counts_source.replace("\\", "/").endswith(
         "exports/labels/details/joined_label_details.json"
     )
     assert len(plan.merges) == 1

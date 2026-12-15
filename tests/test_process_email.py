@@ -113,11 +113,17 @@ def test_save_source_files_writes_json_html_and_text(tmp_path, payload):
     save_source_files(data, tmp_path, "2026-07-21_1000_Subject")
     source_dir = tmp_path / "SourceFiles"
     assert (
-        json.loads((source_dir / "2026-07-21_1000_Subject.json").read_text())["id"]
+        json.loads(
+            (source_dir / "2026-07-21_1000_Subject.json").read_text(encoding="utf-8")
+        )["id"]
         == "msg-1"
     )
-    assert "Hello" in (source_dir / "2026-07-21_1000_Subject.html").read_text()
-    assert (source_dir / "2026-07-21_1000_Subject.txt").read_text() == "Hello"
+    assert "Hello" in (source_dir / "2026-07-21_1000_Subject.html").read_text(
+        encoding="utf-8"
+    )
+    assert (source_dir / "2026-07-21_1000_Subject.txt").read_text(
+        encoding="utf-8"
+    ) == "Hello"
 
 
 def test_forensic_markdown_writes_rfc_message_id_and_gmail_id(payload):

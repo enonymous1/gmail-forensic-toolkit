@@ -449,7 +449,9 @@ def test_import_journal(tmp_path: Path, mbox_file: Path) -> None:
     exports = tmp_path / "exports"
     log = tmp_path / "import.jsonl"
     mbox_module.import_mbox(mbox_file, exports, log_path=log)
-    records = [json.loads(line) for line in log.read_text().splitlines()]
+    records = [
+        json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()
+    ]
     messages = [r for r in records if r["event"] == "message"]
     summaries = [r for r in records if r["event"] == "summary"]
     assert len(messages) == 5
@@ -562,7 +564,9 @@ def test_import_extracts_attachments(tmp_path: Path, mbox_file: Path) -> None:
     data = _frontmatter_of(report)
     assert data["AttachmentPaths"] == [f"{stem}.attachments/report.pdf"]
     assert "extracted to" in report.read_text(encoding="utf-8")
-    records = [json.loads(line) for line in log.read_text().splitlines()]
+    records = [
+        json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()
+    ]
     attached = next(r for r in records if r["event"] == "message" and r["attachments"])
     assert attached["attachments"][0]["extracted"] is True
     assert attached["attachments"][0]["path"].endswith("report.pdf")
@@ -592,7 +596,9 @@ def test_dry_run_with_flag_extracts_nothing(tmp_path: Path, mbox_file: Path) -> 
     assert counts["imported"] == 4
     assert counts["attachments"] == 0
     assert not exports.exists()
-    records = [json.loads(line) for line in log.read_text().splitlines()]
+    records = [
+        json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()
+    ]
     attached = next(r for r in records if r["event"] == "message" and r["attachments"])
     assert attached["attachments"][0]["extracted"] is False
     assert ".attachments" in attached["attachments"][0]["path"]
@@ -673,7 +679,7 @@ IyBOb3QgYSByZXBvcnQK
     exports = tmp_path / "exports"
     mbox_module.import_mbox(mbox_file, exports, extract_attachments=True)
     attach_dir = next(exports.rglob("*.attachments"))
-    assert (attach_dir / "note.md").read_text() == "# Not a report\n"
+    assert (attach_dir / "note.md").read_text(encoding="utf-8") == "# Not a report\n"
     counts = index_db.build_index(exports)
     assert counts["messages"] == 1
     assert len(_list_reports(exports)) == 1

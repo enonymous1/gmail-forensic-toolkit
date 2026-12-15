@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.71.2 — 2026-12-15
+
+- **Windows CI test fixes (tests only, no behavior change).** First
+  CI run after the 2.71.1 push failed 5 of 835 tests on
+  windows-latest, all test bugs: three assertions embedded
+  forward-slash OS paths against CLI output / `str(Path)` (now
+  separator-normalized before asserting); the case-only
+  rename-folders test used `exists()` to tell `GitHub` from
+  `Github`, which NTFS cannot do (now asserts on directory entry
+  names); the viewer new-tab-link guard read templates without an
+  encoding, so cp1252 choked on a UTF-8 em-dash (now explicit
+  `encoding="utf-8"`). Same-class sweep: every remaining
+  encoding-less `read_text()`/`open()` in the test suite (19 more
+  calls) now passes `encoding="utf-8"`, with `newline=""` on the
+  CSV reads per the csv module contract.
+
 ## 2.71.1 — 2026-12-15
 
 - **README/WORKFLOW truth pass (docs only, no behavior change).**

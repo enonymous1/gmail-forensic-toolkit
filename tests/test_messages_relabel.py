@@ -57,11 +57,15 @@ _CREATE = ["A", "B"]
 def _review_dir(tmp_path: Path) -> Path:
     review = tmp_path / "brand-label-review"
     review.mkdir()
-    with (review / "labels-to-remove.csv").open("w", newline="") as handle:
+    with (review / "labels-to-remove.csv").open(
+        "w", newline="", encoding="utf-8"
+    ) as handle:
         writer = csv.writer(handle)
         writer.writerow(["brand", "label", "messages", "reason"])
         writer.writerows(_REMOVE)
-    with (review / "labels-to-create.csv").open("w", newline="") as handle:
+    with (review / "labels-to-create.csv").open(
+        "w", newline="", encoding="utf-8"
+    ) as handle:
         writer = csv.writer(handle)
         writer.writerow(["brand"])
         for brand in _CREATE:
@@ -285,7 +289,9 @@ def test_apply_relabel_reuses_separator_variant_brand_label(
     # this sender on a create 409 because the lookup only casefolded.
     review = tmp_path / "brand-label-review"
     review.mkdir()
-    with (review / "labels-to-remove.csv").open("w", newline="") as handle:
+    with (review / "labels-to-remove.csv").open(
+        "w", newline="", encoding="utf-8"
+    ) as handle:
         writer = csv.writer(handle)
         writer.writerow(["brand", "label", "messages", "reason"])
         writer.writerow(
@@ -296,7 +302,9 @@ def test_apply_relabel_reuses_separator_variant_brand_label(
                 "per-sender label",
             ]
         )
-    with (review / "labels-to-create.csv").open("w", newline="") as handle:
+    with (review / "labels-to-create.csv").open(
+        "w", newline="", encoding="utf-8"
+    ) as handle:
         writer = csv.writer(handle)
         writer.writerow(["brand"])
         # Vendetta-Online is NOT in the create set (the recommendation

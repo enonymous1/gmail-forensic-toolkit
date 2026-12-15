@@ -179,7 +179,8 @@ def test_labels_inventory_logs_saved_path(monkeypatch, tmp_path):
     content = files[0].read_text(encoding="utf-8")
     assert "Label inventory saved to" in content
     assert "labels.json" in content
-    assert "Logging to logs/labels/inventory/" in result.output
+    # Separator-normalized: Windows prints logs\labels\inventory\...
+    assert "Logging to logs/labels/inventory/" in result.output.replace("\\", "/")
 
 
 def test_labels_from_takeout_writes_snapshot(tmp_path: Path) -> None:
@@ -265,7 +266,11 @@ def test_calendar_command_writes_calendars_csv(
         result = runner.invoke(app, ["calendar", "calendars"])
     assert result.exit_code == 0, result.output
     rows = list(
-        csv.DictReader((tmp_path / "exports" / "calendar" / "calendars.csv").open())
+        csv.DictReader(
+            (tmp_path / "exports" / "calendar" / "calendars.csv").open(
+                newline="", encoding="utf-8"
+            )
+        )
     )
     assert rows == [
         {"Calendar Name": "Fictional Calendar", "Calendar ID": "primary"},
@@ -287,7 +292,7 @@ def test_calendar_upcoming_writes_events_csv(
         csv.DictReader(
             (
                 tmp_path / "exports" / "calendar" / "events" / "primary" / "events.csv"
-            ).open()
+            ).open(newline="", encoding="utf-8")
         )
     )
     assert rows == [
@@ -372,7 +377,7 @@ def test_calendar_service_with_no_events_writes_header_only(monkeypatch, tmp_pat
         csv.DictReader(
             (
                 tmp_path / "exports" / "calendar" / "events" / "primary" / "events.csv"
-            ).open()
+            ).open(newline="", encoding="utf-8")
         )
     )
     assert rows == []

@@ -170,8 +170,11 @@ def test_cli_apply_renames(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     assert "index update" in output
     assert not (exports / "Homedepot").exists()
     assert (exports / "Home Depot").is_dir()
-    assert not (exports / "GitHub").exists()
-    assert (exports / "Github").is_dir()
+    # Case-only rename (GitHub -> Github): assert on entry names, since
+    # exists() cannot tell the two apart on case-insensitive NTFS.
+    names = {entry.name for entry in exports.iterdir()}
+    assert "Github" in names
+    assert "GitHub" not in names
     # The reports moved with the folder.
     assert (
         exports / "Home Depot" / "someone_at_example_com" / "2026-01-01_0000_One.md"

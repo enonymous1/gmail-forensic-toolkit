@@ -25,7 +25,7 @@ def test_cli_help_and_version():
     assert runner.invoke(app, ["scrape", "--help"]).exit_code == 0
     result = runner.invoke(app, ["--version"])
     assert result.exit_code == 0
-    assert "gmail-toolkit 2.71.1" in result.output
+    assert "gmail-toolkit 2.71.2" in result.output
 
 
 def test_log_file_records_api_calls(monkeypatch, tmp_path):
@@ -131,7 +131,7 @@ def test_log_file_has_run_header(monkeypatch, tmp_path):
     assert result.exit_code == 0, result.output
     content = log_path.read_text(encoding="utf-8")
     assert "Run started" in content
-    assert "version 2.71.1" in content
+    assert "version 2.71.2" in content
 
 
 def test_command_words():
@@ -188,9 +188,10 @@ def test_auto_log_file_created_per_run(monkeypatch, tmp_path):
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}-\d{6}\.log", files[0].name)
     content = files[0].read_text(encoding="utf-8")
     assert "Run started" in content
-    assert "version 2.71.1" in content
+    assert "version 2.71.2" in content
     assert "settings.filters.list" in content
-    assert "Logging to logs/filters/list/" in result.output
+    # Separator-normalized: Windows prints logs\filters\list\...
+    assert "Logging to logs/filters/list/" in result.output.replace("\\", "/")
 
 
 def test_quota_limiter_installed_by_cli(monkeypatch, tmp_path):
@@ -288,7 +289,13 @@ def test_scrape_writes_sorted_csv(monkeypatch, tmp_path, fake_service):
         patch.chdir(tmp_path)
         result = runner.invoke(app, ["scrape", "discovery", "--max-results", "10"])
     assert result.exit_code == 0, result.output
-    rows = list(csv.DictReader((tmp_path / "exports" / "Contact_Directory.csv").open()))
+    rows = list(
+        csv.DictReader(
+            (tmp_path / "exports" / "Contact_Directory.csv").open(
+                newline="", encoding="utf-8"
+            )
+        )
+    )
     assert rows == [{"Sender": "Fictional Sender <sender@example.com>", "Count": "1"}]
 
 
@@ -389,7 +396,9 @@ def test_batch_process_reads_csv_and_archives(monkeypatch, tmp_path, fake_servic
     _patch_service(monkeypatch, batch_archive, fake_service)
     exports = tmp_path / "exports"
     exports.mkdir()
-    with (exports / "Contact_Directory.csv").open("w", newline="") as handle:
+    with (exports / "Contact_Directory.csv").open(
+        "w", newline="", encoding="utf-8"
+    ) as handle:
         writer = csv.writer(handle)
         writer.writerow(["Sender", "Count"])
         writer.writerow(["Fictional Sender <sender@example.com>", "1"])
@@ -406,7 +415,9 @@ def test_batch_process_accepts_brands_file(monkeypatch, tmp_path, fake_service):
     exports.mkdir()
     brands = tmp_path / "brands.json"
     brands.write_text('{"example.com": "CustomBrand"}', encoding="utf-8")
-    with (exports / "Contact_Directory.csv").open("w", newline="") as handle:
+    with (exports / "Contact_Directory.csv").open(
+        "w", newline="", encoding="utf-8"
+    ) as handle:
         writer = csv.writer(handle)
         writer.writerow(["Sender", "Count"])
         writer.writerow(["Fictional Sender <sender@example.com>", "1"])

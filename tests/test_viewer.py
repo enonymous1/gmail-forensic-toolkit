@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -461,15 +462,48 @@ def test_reports_dropdowns_cascade_from_index(tmp_path: Path) -> None:
     assert b"Weekly newsletter" in response.data
 
 
-def test_viewer_has_dark_mode_toggle(exports_dir: Path) -> None:
+def test_viewer_theme_picker_matches_spec(exports_dir: Path) -> None:
     client = create_app(exports_dir).test_client()
     html = client.get("/").get_data(as_text=True)
-    # Follows the system by default, with an explicit override toggle.
-    assert "prefers-color-scheme" in html
-    assert 'id="theme-toggle"' in html
-    assert "gft-theme" in html
-    assert "data-theme" in html
+    # One bare icon button opening a Light/Dark/Auto dropdown; the
+    # stored value is the mode, Auto is the default and follows the
+    # OS live, and the legacy "system" value maps to Auto.
+    assert '<meta name="color-scheme" content="light dark">' in html
+    assert 'id="theme-picker-button"' in html
+    assert 'aria-haspopup="menu"' in html
+    assert 'data-theme-option="light"' in html
+    assert 'data-theme-option="dark"' in html
+    assert 'data-theme-option="auto"' in html
+    assert 'role="menuitemradio"' in html
+    assert "theme-check" in html
+    assert "Theme: System" not in html
+    assert "theme-toggle" not in html
+    assert '"gft-theme"' in html
+    assert 'saved === "system"' in html
+    assert 'localStorage.setItem("gft-theme", "auto")' in html
+    assert 'media.addEventListener("change"' in html
     assert "--bg: #1b1b1b" in html
+    # Palette tokens are defined once per resolved theme, not
+    # quadrupled across media-query and attribute blocks.
+    assert html.count("--bg: #fff") == 1
+    assert html.count("--bg: #1b1b1b") == 1
+    # Thin themed scrollbars with a stable gutter, site-wide.
+    assert "scrollbar-gutter: stable" in html
+    assert "scrollbar-width: thin" in html
+    assert "::-webkit-scrollbar-thumb" in html
+
+
+def test_every_new_tab_link_has_noopener_noreferrer() -> None:
+    # Guard across ALL templates: any link that opens a new tab
+    # (external or internal) carries the full rel pair.
+    templates = Path(__file__).parent.parent / "src/gmail_toolkit/templates"
+    checked = 0
+    for template in sorted(templates.glob("*.html")):
+        for tag in re.findall(r"<a\b[^>]*>", template.read_text()):
+            if 'target="_blank"' in tag:
+                checked += 1
+                assert 'rel="noopener noreferrer"' in tag, (template.name, tag)
+    assert checked >= 4
 
 
 def test_reports_list_search_and_brand_filter(exports_dir: Path) -> None:
@@ -505,12 +539,12 @@ def test_report_fragment_has_no_chrome(exports_dir: Path) -> None:
     rel = "Example/sender_at_example_com/2026-07-21_1000_Security.md"
     fragment = client.get(f"/report/{rel}?fragment=1").get_data(as_text=True)
     assert "Security alert" in fragment
-    assert "theme-toggle" not in fragment
+    assert "theme-picker" not in fragment
     assert "Read-only viewer" not in fragment
     assert "Open full page" in fragment
     # The full page still carries the chrome.
     full = client.get(f"/report/{rel}").get_data(as_text=True)
-    assert "theme-toggle" in full
+    assert "theme-picker" in full
     assert "Security alert" in full
     response = client.get("/reports", query_string={"q": "newsletter"})
     assert b"Weekly newsletter" in response.data

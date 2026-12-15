@@ -283,7 +283,7 @@ def test_deals_nav_link_and_report_links(tmp_path: Path) -> None:
         b'href="/report/Slickdeals/deals_at_example_test/2026-11-10_2102_Digest.md"'
         in response.data
     )
-    assert b'target="_blank" rel="noopener"' in response.data
+    assert b'target="_blank" rel="noopener noreferrer"' in response.data
 
 
 def test_deals_empty_snapshot(tmp_path: Path) -> None:

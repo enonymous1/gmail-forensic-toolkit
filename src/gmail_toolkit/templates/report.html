@@ -17,7 +17,7 @@
 {% if has_preview %}
 <p>
   <button type="button" onclick="document.getElementById('preview-dialog').showModal()">Open preview</button>
-  <a href="/preview/{{ rel }}" target="_blank" rel="noopener">Open the preview in a new tab</a>
+  <a href="/preview/{{ rel }}" target="_blank" rel="noopener noreferrer">Open the preview in a new tab</a>
 </p>
 <dialog id="preview-dialog" style="width: 92vw; height: 88vh; padding: 0; border: 1px solid #888;" onclick="if (event.target === this) this.close()">
   <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; border-bottom: 1px solid #888;">

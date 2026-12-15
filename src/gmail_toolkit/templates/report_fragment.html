@@ -1,5 +1,5 @@
 <h2>{{ frontmatter.get('Subject', rel) }}</h2>
-<p><a href="/raw/{{ rel }}" target="_blank" rel="noopener">View raw Markdown</a> · <a href="/report/{{ rel }}">Open full page</a>{% if has_preview %} · <button type="button" onclick="document.getElementById('inspector-preview-dialog').showModal()">Original HTML</button> · <a href="/preview/{{ rel }}" target="_blank" rel="noopener">Open in a new tab</a>{% endif %}</p>
+<p><a href="/raw/{{ rel }}" target="_blank" rel="noopener noreferrer">View raw Markdown</a> · <a href="/report/{{ rel }}">Open full page</a>{% if has_preview %} · <button type="button" onclick="document.getElementById('inspector-preview-dialog').showModal()">Original HTML</button> · <a href="/preview/{{ rel }}" target="_blank" rel="noopener noreferrer">Open in a new tab</a>{% endif %}</p>
 {% if has_preview %}
 <dialog id="inspector-preview-dialog" style="width: 92vw; height: 88vh; padding: 0; border: 1px solid #888;" onclick="if (event.target === this) this.close()">
   <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; border-bottom: 1px solid #888;">

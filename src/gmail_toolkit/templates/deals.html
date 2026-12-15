@@ -59,7 +59,7 @@
     <td class="num">{% if row._list is not none %}${{ "%.2f"|format(row._list) }}{% else %}{{ row.list_price }}{% endif %}</td>
     <td class="num">{% if row._savings is not none %}${{ "%.2f"|format(row._savings) }}{% endif %}</td>
     <td class="num">{{ row.score }}</td>
-    <td>{% if row.link %}<a href="{{ row.link }}" target="_blank" rel="noopener">View deal</a>{% endif %}</td>
+    <td>{% if row.link %}<a href="{{ row.link }}" target="_blank" rel="noopener noreferrer">View deal</a>{% endif %}</td>
   </tr>
   {% endfor %}
   </tbody>

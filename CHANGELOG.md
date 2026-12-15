@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.71.0 — 2026-12-15
+
+- **Viewer theme control now matches the Light/Dark/Auto spec.**
+  The old "Theme: System" cycle chip is replaced by one bare
+  colorized top-bar icon (amber sun = Light, blue moon = Dark,
+  half-and-half = Auto) opening a dropdown with icon + label per
+  option and a checkmark + highlight on the active mode. Auto is
+  the default and follows the OS live; the stored value is the
+  mode, and a legacy stored `"system"` maps to Auto so returning
+  browsers keep their choice. Added the `color-scheme` meta tag,
+  deduped the quadrupled palette token blocks to one definition
+  per resolved theme (same neutral-gray + blue palette; `--border`
+  strengthened), and added thin themed scrollbars with a stable
+  gutter site-wide.
+- **New-tab links carry `rel="noopener noreferrer"`.** The deals
+  "View deal" link and the internal preview/raw new-tab links
+  previously had `noopener` only; the guard test now covers every
+  template.
+- **Repo hygiene:** CI lints/formats `scripts/` too and runs a
+  `FORCE_COLOR=1` pytest leg; `actions/checkout` and
+  `actions/setup-python` bumped to v7 as a pair; grouped-monthly
+  Dependabot for pip and github-actions; `docs/workflows.md`
+  inventories the workflows/actions; per-repo `AGENTS.md` added.
+
 ## 2.70.0 — 2026-11-25
 
 - **New script `scripts/wellfound_digest.py`: Wellfound job-digest
